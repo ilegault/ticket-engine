@@ -1,6 +1,6 @@
 # 66: `add-repo` waits for the adopt merge, then creates the ruleset and runs the dry run
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
