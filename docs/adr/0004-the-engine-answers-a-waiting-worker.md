@@ -1,6 +1,6 @@
 # ADR 0004 — The engine answers a waiting worker; it never waits on the developer
 
-**Status:** accepted
+**Status:** superseded by ADR 0015 (Jules is removed)
 **Date:** 2026-09-25
 **Applies to:** the dispatcher, the Jules adapter, and the ticket skill
 

@@ -1,6 +1,6 @@
 # ADR 0010 — Each repo gets its own environment on the box, must pass a baseline, and the box can be paused remotely
 
-**Status:** accepted
+**Status:** accepted; `jules_enabled` and the overflow decision retired by ADR 0015
 **Date:** 2026-10-06
 **Applies to:** the box worker, the box status issue, the dispatcher's overflow decision, and target repo config
 

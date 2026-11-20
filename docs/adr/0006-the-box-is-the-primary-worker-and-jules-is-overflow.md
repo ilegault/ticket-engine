@@ -1,6 +1,6 @@
 # ADR 0006 — The box is the primary worker; Jules is overflow
 
-**Status:** accepted
+**Status:** accepted; Jules, overflow, handoff and stale-claim release superseded by ADR 0015 and ADR 0016
 **Date:** 2026-09-26
 **Applies to:** the dispatcher, the local worker, the Jules adapter, and the ticket skill
 
