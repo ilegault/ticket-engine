@@ -1,6 +1,6 @@
 # 114: Prune core: the one rule for a resolved ticket, and the plan for its GitHub leftovers
 
-**Status:** in-progress
+**Status:** done
 
 **Runner:** any
 
@@ -63,12 +63,12 @@ Tests build tickets through the real parser and call the real core. Nothing is f
 
 ## Acceptance criteria
 
-- [ ] Test `test_resolved_ticket_loses_its_claim_branch_and_escalation_issue` in `tests/test_prune.py`: ticket `add-repo/61` done, no open pull, with `claim/add-repo/61`, `ticket/add-repo-61-box-checks` and an open issue titled `Escalation: add-repo-61 box-checks`; the plan is exactly: `CloseIssue` for that issue with the stated comment, then `DeleteRemoteBranch` for the ticket branch, then one for the claim, and nothing is kept.
-- [ ] Test `test_unresolved_ticket_keeps_everything_with_a_reason` in `tests/test_prune.py`: one ready ticket with an open escalation issue (kept `escalated`), one done ticket with an open pull (kept `open PR`), one ready ticket (kept `not done`): no action names any of them.
-- [ ] Test `test_orphan_claim_and_orphan_ticket_branch_are_listed_never_deleted` in `tests/test_prune.py`: `claim/old/07` and `ticket/old-07-x` with no ticket 07 are kept with `orphan claim` and `orphan ticket branch`.
-- [ ] Test `test_ticket_branch_of_a_hyphenated_effort_matches_by_prefix` in `tests/test_prune.py`: efforts `phase-1` (ticket 03, done) and `phase` (ticket 1, not done) with branch `ticket/phase-1-03-slug`: it is deleted as `phase-1/03`.
-- [ ] Test `test_prune_plan_text_lists_actions_then_kept_items` in `tests/test_prune.py`: the rendered dry run for the first scenario equals an exact expected string starting `engine-prune dry run: nothing was changed`; an empty plan renders `nothing to do`.
-- [ ] Test `test_prune_core_does_no_io` in `tests/test_prune.py`: the source of `src/ticket_engine/prune.py` imports none of `urllib`, `subprocess`, `socket`, `os`, and does not call `open(` or `datetime.now`.
+- [x] Test `test_resolved_ticket_loses_its_claim_branch_and_escalation_issue` in `tests/test_prune.py`: ticket `add-repo/61` done, no open pull, with `claim/add-repo/61`, `ticket/add-repo-61-box-checks` and an open issue titled `Escalation: add-repo-61 box-checks`; the plan is exactly: `CloseIssue` for that issue with the stated comment, then `DeleteRemoteBranch` for the ticket branch, then one for the claim, and nothing is kept.
+- [x] Test `test_unresolved_ticket_keeps_everything_with_a_reason` in `tests/test_prune.py`: one ready ticket with an open escalation issue (kept `escalated`), one done ticket with an open pull (kept `open PR`), one ready ticket (kept `not done`): no action names any of them.
+- [x] Test `test_orphan_claim_and_orphan_ticket_branch_are_listed_never_deleted` in `tests/test_prune.py`: `claim/old/07` and `ticket/old-07-x` with no ticket 07 are kept with `orphan claim` and `orphan ticket branch`.
+- [x] Test `test_ticket_branch_of_a_hyphenated_effort_matches_by_prefix` in `tests/test_prune.py`: efforts `phase-1` (ticket 03, done) and `phase` (ticket 1, not done) with branch `ticket/phase-1-03-slug`: it is deleted as `phase-1/03`.
+- [x] Test `test_prune_plan_text_lists_actions_then_kept_items` in `tests/test_prune.py`: the rendered dry run for the first scenario equals an exact expected string starting `engine-prune dry run: nothing was changed`; an empty plan renders `nothing to do`.
+- [x] Test `test_prune_core_does_no_io` in `tests/test_prune.py`: the source of `src/ticket_engine/prune.py` imports none of `urllib`, `subprocess`, `socket`, `os`, and does not call `open(` or `datetime.now`.
 
 ## Out of scope
 
@@ -85,3 +85,9 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+### 2026-12-02 — Completed
+
+- Added pure prune core in `src/ticket_engine/prune.py` (`OpenPull`, `EscalationIssue`, `PruneWorld`, `DeleteRemoteBranch`, `CloseIssue`, `Kept`, `PrunePlan`, `is_resolved`, `plan_prune`, `render_prune_plan`).
+- Added `tests/test_prune.py` covering all six named tests (`test_resolved_ticket_loses_its_claim_branch_and_escalation_issue`, `test_unresolved_ticket_keeps_everything_with_a_reason`, `test_orphan_claim_and_orphan_ticket_branch_are_listed_never_deleted`, `test_ticket_branch_of_a_hyphenated_effort_matches_by_prefix`, `test_prune_plan_text_lists_actions_then_kept_items`, `test_prune_core_does_no_io`).
+- Verified `python -m ruff check .`, `python scripts/check_tests_first.py`, and `python -m pytest -q tests/test_prune.py` (6 passed).
