@@ -15,6 +15,7 @@ import pathlib
 from unittest.mock import MagicMock, patch
 
 from ticket_engine.cli import main, run_dispatch_dry_run, run_work_windows
+from ticket_engine.config import load_repo_config
 from ticket_engine.local_config import LocalWorkerConfig
 
 
@@ -265,6 +266,7 @@ def test_dry_run_without_retired_keys_prints_no_retired_key_heading(
     (tmp_path / "src").mkdir()
     (tmp_path / ".ticket-engine.toml").write_text("daily_cap = 4\n", encoding="utf-8")
 
+    assert load_repo_config(tmp_path).retired_keys == ()
     assert run_dispatch_dry_run(str(tmp_path)) == 0
 
     out = capsys.readouterr().out
