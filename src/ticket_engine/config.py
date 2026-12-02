@@ -9,6 +9,8 @@ and paths. ADR 0004 adds `max_auto_replies` (default 2): how many questions from
 waiting Jules session the engine answers before it escalates the ticket.
 Ticket 54 adds `python_version` (default "3.12"), `install` (default "pip install -e .[dev]"),
 and `jules_enabled` (default True) per ADR 0010 rule 1.
+Ticket 106 (ADR 0015 rule 1) adds `RETIRED_CONFIG_KEYS` and `retired_keys` so configs
+that still set removed Jules keys are reported as config problems without crashing.
 Every tunable has one home: the configuration, never hardcoded literals in logic.
 """
 from __future__ import annotations
@@ -26,6 +28,8 @@ _DEFAULT_CONFIG_FILENAMES = (
     "ticket-engine.toml",
     ".engine.toml",
 )
+
+RETIRED_CONFIG_KEYS = ("jules_enabled", "jules_limit", "jules_reserve", "stale_claim_hours")
 
 
 @dataclass(frozen=True)
@@ -62,6 +66,7 @@ class RepoConfig:
     python_version: str = "3.12"
     install: str = "pip install -e .[dev]"
     jules_enabled: bool = True
+    retired_keys: tuple[str, ...] = ()
 
 
 def load_repo_config(repo_path: pathlib.Path | str | None = None) -> RepoConfig:
@@ -97,6 +102,8 @@ def load_repo_config(repo_path: pathlib.Path | str | None = None) -> RepoConfig:
             except (OSError, tomllib.TOMLDecodeError) as exc:
                 logger.warning("Failed to parse pyproject.toml for ticket-engine config: %s", exc)
 
+    retired_keys = tuple(key for key in RETIRED_CONFIG_KEYS if key in config_data)
+
     return RepoConfig(
         default_branch=str(config_data.get("default_branch", "master")),
         daily_cap=int(config_data.get("daily_cap", 10)),
@@ -129,4 +136,5 @@ def load_repo_config(repo_path: pathlib.Path | str | None = None) -> RepoConfig:
         python_version=str(config_data.get("python_version", "3.12")),
         install=str(config_data.get("install", "pip install -e .[dev]")),
         jules_enabled=bool(config_data.get("jules_enabled", True)),
+        retired_keys=retired_keys,
     )

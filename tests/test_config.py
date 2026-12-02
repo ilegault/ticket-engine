@@ -53,3 +53,22 @@ def test_repo_config_ignores_retired_box_enabled(tmp_path: pathlib.Path):
     cfg = load_repo_config(tmp_path)
     assert not hasattr(cfg, "box_enabled")
 
+
+def test_load_repo_config_lists_retired_jules_keys_without_failing(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".ticket-engine.toml"
+    config_file.write_text(
+        "daily_cap = 4\njules_enabled = false\nstale_claim_hours = 6\n",
+        encoding="utf-8",
+    )
+    cfg = load_repo_config(tmp_path)
+    assert cfg.retired_keys == ("jules_enabled", "stale_claim_hours")
+    assert cfg.daily_cap == 4
+
+
+def test_load_repo_config_without_retired_keys_lists_none(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".ticket-engine.toml"
+    config_file.write_text("daily_cap = 4\n", encoding="utf-8")
+    cfg = load_repo_config(tmp_path)
+    assert cfg.retired_keys == ()
+
+

@@ -126,6 +126,11 @@ def run_dispatch_dry_run(path_str: str, concurrency_limit: int = 2) -> int:
             "set source_paths in .ticket-engine.toml to the folder(s) that hold the code under test"
         )
 
+    if config.retired_keys:
+        print("\nConfig problems (remove these keys from .ticket-engine.toml):")
+        for key in config.retired_keys:
+            print(f"  - {key} is retired: Jules is removed (ADR 0015)")
+
     print(f"\n=== Parse findings: ({len(result.findings)} finding(s)) ===")
     if result.findings:
         for f in result.findings:
