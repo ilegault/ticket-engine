@@ -1,6 +1,6 @@
 # 106: Retired Jules keys in `.ticket-engine.toml` are config problems in the dry run
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Runner:** any
 
@@ -33,11 +33,11 @@ Tests use real temporary folders and real config files. Nothing is faked.
 
 ## Acceptance criteria
 
-- [ ] Test `test_load_repo_config_lists_retired_jules_keys_without_failing` in `tests/test_config.py`: a temporary `.ticket-engine.toml` with `daily_cap = 4`, `jules_enabled = false` and `stale_claim_hours = 6` loads; `retired_keys == ("jules_enabled", "stale_claim_hours")` and `daily_cap == 4`.
-- [ ] Test `test_load_repo_config_without_retired_keys_lists_none` in `tests/test_config.py`: a config with only `daily_cap = 4` gives `retired_keys == ()`.
-- [ ] Test `test_dry_run_names_each_retired_jules_key_as_a_config_problem` in `tests/test_cli.py`: a temporary repo whose config sets `jules_reserve` and `jules_limit`; the captured output contains the heading line and, in this order, `  - jules_limit is retired: Jules is removed (ADR 0015)` then `  - jules_reserve is retired: Jules is removed (ADR 0015)`; the return value is 0.
-- [ ] Test `test_dry_run_without_retired_keys_prints_no_retired_key_heading` in `tests/test_cli.py`: a config with no retired key prints no line containing `is retired`.
-- [ ] Existing tests still pass. (no test: CI's full suite)
+- [x] Test `test_load_repo_config_lists_retired_jules_keys_without_failing` in `tests/test_config.py`: a temporary `.ticket-engine.toml` with `daily_cap = 4`, `jules_enabled = false` and `stale_claim_hours = 6` loads; `retired_keys == ("jules_enabled", "stale_claim_hours")` and `daily_cap == 4`.
+- [x] Test `test_load_repo_config_without_retired_keys_lists_none` in `tests/test_config.py`: a config with only `daily_cap = 4` gives `retired_keys == ()`.
+- [x] Test `test_dry_run_names_each_retired_jules_key_as_a_config_problem` in `tests/test_cli.py`: a temporary repo whose config sets `jules_reserve` and `jules_limit`; the captured output contains the heading line and, in this order, `  - jules_limit is retired: Jules is removed (ADR 0015)` then `  - jules_reserve is retired: Jules is removed (ADR 0015)`; the return value is 0.
+- [x] Test `test_dry_run_without_retired_keys_prints_no_retired_key_heading` in `tests/test_cli.py`: a config with no retired key prints no line containing `is retired`.
+- [x] Existing tests still pass. (no test: CI's full suite)
 
 ## Out of scope
 
@@ -54,3 +54,5 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+2026-12-02: Added `RETIRED_CONFIG_KEYS` and `RepoConfig.retired_keys` in `src/ticket_engine/config.py`, populated by `load_repo_config` in `RETIRED_CONFIG_KEYS` order while still reading existing field values. Updated `run_dispatch_dry_run` in `src/ticket_engine/cli.py` to print the retired-key config problems block when `config.retired_keys` is non-empty. Covered by `test_load_repo_config_lists_retired_jules_keys_without_failing`, `test_load_repo_config_without_retired_keys_lists_none` in `tests/test_config.py` and `test_dry_run_names_each_retired_jules_key_as_a_config_problem`, `test_dry_run_without_retired_keys_prints_no_retired_key_heading` in `tests/test_cli.py`.

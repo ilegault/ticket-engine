@@ -15,6 +15,7 @@ import pathlib
 from unittest.mock import MagicMock, patch
 
 from ticket_engine.cli import main, run_dispatch_dry_run, run_work_windows
+from ticket_engine.config import load_repo_config
 from ticket_engine.local_config import LocalWorkerConfig
 
 
@@ -234,3 +235,40 @@ def test_dispatch_dry_run_lists_a_criterion_naming_an_existing_test(
         "or move `test_old` out of the criterion"
     )
     assert expected in out
+
+
+def test_dry_run_names_each_retired_jules_key_as_a_config_problem(
+    tmp_path: pathlib.Path, capsys
+):
+    (tmp_path / ".scratch" / "e" / "issues").mkdir(parents=True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / ".ticket-engine.toml").write_text(
+        "jules_reserve = 5\njules_limit = 50\n",
+        encoding="utf-8",
+    )
+
+    assert run_dispatch_dry_run(str(tmp_path)) == 0
+
+    out = capsys.readouterr().out
+    heading = "Config problems (remove these keys from .ticket-engine.toml):"
+    limit_line = "  - jules_limit is retired: Jules is removed (ADR 0015)"
+    reserve_line = "  - jules_reserve is retired: Jules is removed (ADR 0015)"
+    assert heading in out
+    assert limit_line in out
+    assert reserve_line in out
+    assert out.index(heading) < out.index(limit_line) < out.index(reserve_line)
+
+
+def test_dry_run_without_retired_keys_prints_no_retired_key_heading(
+    tmp_path: pathlib.Path, capsys
+):
+    (tmp_path / ".scratch" / "e" / "issues").mkdir(parents=True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / ".ticket-engine.toml").write_text("daily_cap = 4\n", encoding="utf-8")
+
+    assert load_repo_config(tmp_path).retired_keys == ()
+    assert run_dispatch_dry_run(str(tmp_path)) == 0
+
+    out = capsys.readouterr().out
+    assert "is retired" not in out
+
