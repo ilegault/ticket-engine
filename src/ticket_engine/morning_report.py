@@ -5,19 +5,19 @@ WHY THIS EXISTS
 Ticket 08 and Phase 1 Spec §Reporting (User Stories 49-50) require a daily
 summary issue in the engine repo listing, per target repo: merged PRs,
 escalated PRs (with brief links), held PRs (with links), ready-for-developer
-tickets (Ticket 17), tickets waiting for the box, paused status,
-parse findings, and Jules quota standing.
+tickets (Ticket 17), tickets waiting for the box, paused status, and
+parse findings.
 
-THE BOX (ADR 0006, ticket 27)
------------------------------
-ADR 0006 makes the box the primary worker and Jules the overflow, so the
-developer's daily summary must say whether the box worked overnight. One line
-under the title gives its state and last check-in. The state word comes from
-``dispatch.classify_box``, the same function the dispatcher's overflow gate
-uses, so the report and the dispatcher can never disagree about the box. A
-status that could not be read shows as ``status unreadable``, never as fine.
-``Runner: windows`` tickets now wait for the box rather than for a Windows
-worker someone starts by hand, so that section is ``Waiting for the box``.
+THE BOX (ADR 0006, ADR 0015, ticket 27)
+---------------------------------------
+ADR 0015 makes the box the only dispatcher, so the developer's daily summary
+must say whether the box worked overnight. One line under the title gives its
+state and last check-in. The state word comes from ``dispatch.classify_box``,
+the same function the dispatcher uses, so the report and the dispatcher can
+never disagree about the box. A status that could not be read shows as
+``status unreadable``, never as fine. ``Runner: windows`` tickets wait for the
+box rather than for a Windows worker someone starts by hand, so that section
+is ``Waiting for the box``.
 
 ADR 0002 (everything public; privacy by checks) requires that the rendered
 text never includes a real person's name, a secret, or a denylist entry.
@@ -59,14 +59,9 @@ class MorningReportData:
     ``repo_name`` set to ``owner/repo``.  The dispatch core is called
     internally on each snapshot to derive windows-waiting and parse findings;
     the caller does not need to pre-compute those.
-
-    ``jules_sessions_24h`` and ``jules_limit`` are global (engine-wide) values,
-    not per-repo; the caller reads them from the Jules API before building this object.
     """
 
     repo_snapshots: Sequence[WorldSnapshot] = field(default_factory=list)
-    jules_sessions_24h: int = 0
-    jules_limit: int = 100
     now: datetime.datetime | None = None
 
 
@@ -194,13 +189,5 @@ def render_morning_report(
         lines.append(_render_repo_section(snapshot, core))
         lines.append("---")
         lines.append("")
-
-    # --- Jules quota (global) ---
-    remaining = data.jules_limit - data.jules_sessions_24h
-    lines.append(
-        f"**Jules quota:** {data.jules_sessions_24h} / {data.jules_limit} used "
-        f"({remaining} remaining)"
-    )
-    lines.append("")
 
     return "\n".join(lines)

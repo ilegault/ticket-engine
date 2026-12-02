@@ -1,6 +1,6 @@
 # 110: The morning report drops its Jules quota line
 
-**Status:** in-progress
+**Status:** done
 
 **Runner:** any
 
@@ -38,9 +38,9 @@ the existing script tests do.
 
 ## Acceptance criteria
 
-- [ ] Test `test_morning_report_has_no_jules_line` in `tests/test_morning_report.py`: a rendered report for one clean repo contains no `Jules` (any case) and no `quota` line.
-- [ ] Test `test_morning_report_script_never_reads_a_jules_key` in `tests/test_morning_report.py`: with `JULES_API_KEY` set in the environment and the script's GitHub calls faked the way the existing box-status script test fakes them, the body the script writes contains no `Jules` (any case), and the source of `scripts/run_morning_report.py` contains no `jules` (any case).
-- [ ] Existing tests still pass. (no test: CI's full suite)
+- [x] Test `test_morning_report_has_no_jules_line` in `tests/test_morning_report.py`: a rendered report for one clean repo contains no `Jules` (any case) and no `quota` line.
+- [x] Test `test_morning_report_script_never_reads_a_jules_key` in `tests/test_morning_report.py`: with `JULES_API_KEY` set in the environment and the script's GitHub calls faked the way the existing box-status script test fakes them, the body the script writes contains no `Jules` (any case), and the source of `scripts/run_morning_report.py` contains no `jules` (any case).
+- [x] Existing tests still pass. (no test: CI's full suite)
 
 ## Out of scope
 
@@ -57,3 +57,9 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+### 2026-12-02 — Summary
+
+- Removed `jules_sessions_24h` and `jules_limit` from `MorningReportData`, the `**Jules quota:**` block from `render_morning_report`, and Jules wording from `src/ticket_engine/morning_report.py`'s docstring.
+- Removed `_count_jules_sessions`, `JULES_API_KEY` reading, and the two `MorningReportData` arguments from `scripts/run_morning_report.py` (plus Jules wording from its docstring).
+- Deleted `test_render_morning_report_shows_jules_quota` and `test_render_morning_report_quota_shows_remaining` per `Deletes tests:`, updated `_data` and `test_render_morning_report_contains_date_in_header` in place, and added `test_morning_report_has_no_jules_line` and `test_morning_report_script_never_reads_a_jules_key` in `tests/test_morning_report.py` (both seen failing before the implementation, now 32 passed).

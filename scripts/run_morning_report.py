@@ -3,9 +3,8 @@
 WHY THIS EXISTS
 ---------------
 Ticket 08 AC: the morning-report workflow needs a script that gathers per-repo
-data from GitHub and the Jules API, renders the report via the pure
-render_morning_report() function, then creates or rewrites the single pinned
-issue in the engine repo.
+data from GitHub, renders the report via the pure render_morning_report()
+function, then creates or rewrites the single pinned issue in the engine repo.
 
 Ticket 27 (ADR 0006): the report also says whether the box is available. The
 box status issue (label ``engine:box-status``) lives in the engine repo this
@@ -15,7 +14,7 @@ to the renderer. A failed read passes ``None``, which the report shows as
 
 ADR 0002 (privacy): this script never logs tokens, prompts, or denylist entries.
 The rendered report itself is ADR 0002-compliant: the renderer emits only PR
-numbers, ticket titles, repo names, and quota counts.
+numbers, ticket titles, and repo names.
 """
 from __future__ import annotations
 
@@ -206,22 +205,8 @@ def _fetch_box_status(engine_repo: str, token: str):
     return None
 
 
-def _count_jules_sessions(api_key: str) -> tuple[int, int]:
-    """Return (sessions_24h, limit=100) by querying the Jules API."""
-    try:
-        from ticket_engine.jules import JulesClient
-
-        client = JulesClient(api_key=api_key)
-        count = client.count_recent_sessions(hours=24)
-        return count, 100
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not query Jules quota: %s", exc)
-        return 0, 100
-
-
 def main() -> int:
     token = os.environ.get("PIPELINE_TOKEN", "")
-    jules_key = os.environ.get("JULES_API_KEY", "")
     engine_repo = os.environ.get("ENGINE_REPO", "")
 
     if not token:
@@ -294,14 +279,8 @@ def main() -> int:
         )
         repo_snapshots.append(snapshot)
 
-    jules_24h, jules_limit = (0, 100)
-    if jules_key:
-        jules_24h, jules_limit = _count_jules_sessions(jules_key)
-
     report_data = MorningReportData(
         repo_snapshots=repo_snapshots,
-        jules_sessions_24h=jules_24h,
-        jules_limit=jules_limit,
         now=now,
     )
     box = _fetch_box_status(engine_repo, token)
