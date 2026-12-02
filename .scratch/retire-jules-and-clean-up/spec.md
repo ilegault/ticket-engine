@@ -2,7 +2,7 @@
 
 **Status:** ready-for-agent
 **Binding:** ADR 0015 (Jules is removed, the box is the only dispatcher), ADR 0016 (only a resolved ticket is cleaned up), ADR 0002, ADR 0005, ADR 0007
-**Glossary:** **Resolved**, **Prune**, **Release**, **Orphan claim** (new); **Claim**, **Stale claim**, **Circuit breaker**, **Paused**, **Dispatcher**, **Worker** (reworded); **Overflow**, **Handoff**, **Waiting session**, **Auto-reply** (removed)
+**Glossary:** **Resolved**, **Prune**, **Release**, **Orphan claim** (new); **Claim**, **Stale claim**, **Circuit breaker**, **Paused**, **Dispatcher**, **Worker** **Auto-reply** (reworded); **Overflow**, **Handoff**, **Waiting session** (removed)
 
 ## Problem Statement
 
@@ -137,8 +137,8 @@ longer exists on the default branch) is listed, never deleted.
 - The box keeps resuming its own claims unchanged.
 
 **Jules removal.**
-- Removed: the Jules adapter; the live dispatcher and its run path in the `dispatch` command (the command keeps only the dry run); waiting-session handling, auto-replies, overflow, handoff and Jules-only dispatch core actions; the Jules section of the worker skill and Jules wording in the prompt; the Jules quota line in the morning report and the morning-report script's Jules read; `add-repo`'s `--no-jules`, Jules script step and `jules_enabled` upgrade; bootstrap's dispatch caller, `JULES_API_KEY` requirement and Jules template wording; the engine's own dispatch workflow; the morning-report workflow's Jules secret.
-- Config: `jules_reserve`, `jules_limit`, `jules_enabled`, `stale_claim_hours` and `max_auto_replies` are retired. Loading a config that sets one never fails; the dry run reports each as a ticket problem naming the key and saying it is retired. `box_stale_claim_hours` stays.
+- Removed: the Jules adapter; the live dispatcher and its run path in the `dispatch` command (the command keeps only the dry run); Jules waiting-session handling, overflow, handoff and Jules-only dispatch core actions; the Jules section of the worker skill and Jules wording in the prompt; the Jules quota line in the morning report and the morning-report script's Jules read; `add-repo`'s `--no-jules`, Jules script step and `jules_enabled` upgrade; bootstrap's dispatch caller, `JULES_API_KEY` requirement and Jules template wording; the engine's own dispatch workflow; the morning-report workflow's Jules secret.
+- Config: `jules_reserve`, `jules_limit`, `jules_enabled` and `stale_claim_hours` are retired. `max_auto_replies` and `AUTO_REPLY_TEXT` stay: the box answers its own waiting agy runs with them (ADR 0004 rules 2 and 6). Loading a config that sets one never fails; the dry run reports each as a ticket problem naming the key and saying it is retired. `box_stale_claim_hours` stays.
 - Parser: `Claimed-by: jules` is still read without a finding. Writing a claim requires an explicit worker value; nothing passes `jules`.
 - What stays in the dispatch core: the frontier, ticket lint wiring, and whatever the dry run, the box, the morning report and the circuit breaker rule use.
 - The engine's `AGENTS.md` mentions Jules throughout. It is the developer's file: the checklist ticket lists the passages, and the developer edits them.

@@ -1,6 +1,6 @@
 # ADR 0004 — The engine answers a waiting worker; it never waits on the developer
 
-**Status:** superseded by ADR 0015 (Jules is removed)
+**Status:** accepted for the box; its Jules parts (rules 1, 3, 4 and 5) superseded by ADR 0015. The fixed answer (rule 2, `AUTO_REPLY_TEXT`), `max_auto_replies` and rule 6 still govern the box's answer to a waiting agy run.
 **Date:** 2026-09-25
 **Applies to:** the dispatcher, the Jules adapter, and the ticket skill
 

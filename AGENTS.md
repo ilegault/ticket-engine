@@ -354,37 +354,43 @@ For the planner session. None of this is for a worker.
 <!-- ACTIVE-PLAN:START -->
 ## Active implementation plan
 
-_Written by the planning model on 2026-11-20 18:19. Implement this. If something in it is wrong, say so before changing course._
+_Written by the planning model on 2026-12-02 23:10. Implement this. If something in it is wrong, say so before changing course._
 
-# Active work: un-red master (91, new), then land 89, plus the open tickets below
+# Active work: retire Jules, and clean up after resolved tickets (106–123), plus the open tickets below
 
 This is a pointer, not the work.
 
-## glossary-freeze-test (new)
+## retire-jules-and-clean-up (new)
 
-- **Spec:** none. Ticket 91 carries its own evidence (master red since 95279cc).
-- **Binding ADRs:** 0005 (the ticket's `Deletes tests:` line authorises its one deletion).
-- **Glossary:** unchanged. Ticket 91 must not edit `CONTEXT.md`.
-- **Tickets:** `.scratch/glossary-freeze-test/issues/91`. Conventions: `docs/agents/issue-tracker.md`.
-- **Auto-merge:** yes. It touches only `tests/`.
+- **Spec:** `.scratch/retire-jules-and-clean-up/spec.md`
+- **Binding ADRs:** 0015 (Jules is removed; the box is the only dispatcher), 0016 (only a resolved ticket is cleaned up; nothing is released on its own), 0004 rules 2 and 6 (the box's auto-reply stays), 0005, 0007, 0002.
+- **Glossary:** new **Resolved**, **Prune**, **Release**, **Orphan claim**, **Hand session**; reworded **Claim**, **Stale claim**, **Dispatcher**, **Worker**, **Auto-reply**, **Circuit breaker**, **Paused**, **Escalation**; removed **Overflow**, **Handoff**, **Waiting session**.
+- **Tickets:** `.scratch/retire-jules-and-clean-up/issues/106` to `123`. Conventions: `docs/agents/issue-tracker.md`.
 
-**Next:** **91** first. `master` has been red since 95279cc: the CONTEXT.md paragraph-freeze test
-from ticket 43 fails on any glossary edit, so every PR's CI fails until 91 lands. Then **89**:
-its PR (#89) is already open and green locally. After 91 merges, update that PR's branch from
-`master` (a plain re-run reuses the old commit and stays red).
+**Next:** 106, 110 and 114 have no blockers. Start with **114** (the prune core): every
+cleanup ticket hangs off it. 106 and 110 can run beside it (different files).
+
+Graph:
+- Jules removal: 106 → 107 (also needs 110) → 108 → 109 → 113 (held, leaf). 110 → 112 (held, leaf; also needs 107). 66 → 84 → 111.
+- Cleanup: 114 → 115 → 116 → 117; 115 → 118 (held, leaf); 111 → 119; 116 + 62 → 120 → 121 → 122.
+- 123 is `ready-for-developer` (leaf), after 112, 113, 117, 118, 119, 120, 121, 122.
+- Held (`Auto-merge: no`): 112, 113, 118, 123.
 
 Requirements an implementer might treat as preferences:
+- `prune.py` is pure and is the **only** definition of *resolved*; the command, the workflow and the box call it.
+- Ticket branches are matched to tickets by the prefix of a ticket that exists on the default branch, never by parsing the branch name (effort names contain hyphens).
+- `engine-prune` changes nothing without `--apply`; a worktree is never removed with `--force`; tickets are read from `origin/<default>`, never the checkout.
+- No token found is an error naming the four sources, never a silent local-only run.
+- Nothing releases a claim except `engine-prune --release`; the box never writes to a stale claim.
+- `AUTO_REPLY_TEXT` and `max_auto_replies` stay: the box still answers its own waiting agy runs.
+- Every test deletion is on its ticket's `Deletes tests:` line; everything else is rewritten in place under the same name.
 
-- 91 deletes exactly the one test its `Deletes tests:` line names, plus the imports, constant and
-  fixture only that test used. The other two tests in that file stay byte-for-byte unchanged.
-- 91 does not regenerate the hash fixture as a fix.
+Not in this set: any automatic release; the escalation skill (Claude-only, proposed separately); RBL onboarding; editing `AGENTS.md` or the parallel ticket skill (ticket 123 lists them for the developer); removing `run_report.build_run_report`/`RunFacts`.
 
 ## Other open tickets (unchanged)
 
-- **named-test-lint:** 89 (no blockers; PR #89 open, waiting on green `master`).
-- **add-repo:** 61 (blocked by 70, 80), 62 (blocked by 61, 69, 70, 80), 66 (ready), 67 (blocked by 62, 66),
-  68 `ready-for-developer` (blocked by 67).
-- **box-fix-loop:** 84 (blocked by 66), 81 `ready-for-developer` (blocked by 80).
+- **add-repo:** 61 (ready), 62 (blocked by 61), 66 (ready), 67 (blocked by 62, 66), 68 `ready-for-developer` (blocked by 67), 84 (blocked by 66).
+- **box-fix-loop:** 81 `ready-for-developer`.
 - Specs: `.scratch/add-repo/spec.md`, `.scratch/box-fix-loop/spec.md`.
 <!-- ACTIVE-PLAN:END -->
 

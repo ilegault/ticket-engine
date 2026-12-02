@@ -3,7 +3,7 @@
 **Status:** accepted
 **Date:** 2026-11-20
 **Applies to:** the dispatcher, the box worker, the morning report, add-repo and bootstrap, the worker skill
-**Supersedes:** ADR 0004 (the engine answers a waiting Jules session)
+**Supersedes:** ADR 0004's Jules parts (rules 1, 3, 4 and 5)
 **Amends:** ADR 0006 (Jules as overflow and handoff), ADR 0010 rule 1 (`jules_enabled`)
 
 ## Context
@@ -21,10 +21,11 @@ since.
 ## Decision
 
 1. **Jules is removed from the engine.** No Jules adapter, no Jules sessions, no
-   overflow, no handoff, no waiting-session auto-replies, no Jules config keys, no
+   overflow, no handoff, no Jules session answering, no Jules config keys, no
    Jules quota line in the morning report, no Jules section in the worker skill.
    A `.ticket-engine.toml` that still sets a Jules key is a ticket problem naming
-   the key, never a crash.
+   the key, never a crash. The box keeps answering its own waiting agy runs with
+   the fixed auto-reply, up to `max_auto_replies` (ADR 0004 rules 2 and 6).
 2. **The Action dispatcher is retired.** `dispatch.yml` and its callers in target
    repos are deleted. `dispatch --dry-run` stays: it is how the planner checks
    tickets before handing off. The box-silent check and the morning report stay.

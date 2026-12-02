@@ -216,6 +216,11 @@ the base branch. Check 8 holds any PR that creates one, always, whatever every
 other check says: the developer merges it by hand. A worker editing its own
 existing ticket's `Status:` or `## Comments` is not affected.
 
+**Auto-reply** — the engine's fixed answer to a worker run that stopped to ask
+a question: nobody is watching, decide or escalate. The box sends it as a fresh
+agy run, at most `max_auto_replies` times per ticket (default 2), then escalates
+(ADR 0004 rules 2 and 6).
+
 **Circuit breaker** — two escalations in one target repo within 24 hours pause
 that repo on the box and raise a box alert naming it. Closing that alert resumes
 the repo; escalations from before the resume do not count again (ADR 0015).
