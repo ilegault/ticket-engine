@@ -1,6 +1,6 @@
 # 110: The morning report drops its Jules quota line
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
