@@ -1,6 +1,6 @@
 # 114: Prune core: the one rule for a resolved ticket, and the plan for its GitHub leftovers
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
