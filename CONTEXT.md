@@ -72,7 +72,9 @@ cannot change what it is judged against (ADR 0005, ADR 0014).
 ## Workers and dispatch
 
 **Worker** — anything that implements a ticket. Two kinds exist:
-- **Jules worker** — a Jules session in Google's cloud. Linux. Takes `Runner: any`.
+- **Hand session** — an agent the developer starts by hand on one ticket, with
+  the parallel ticket skill. It claims like any worker but carries no
+  `Claimed-by:` line.
 - **Local worker** — the Antigravity CLI (`agy`) on one of the developer's
   machines, started by the engine's local command. It takes any ticket. See
   **Box**. May optionally fall back to a Claude Sonnet session (`claude -p`)
@@ -82,15 +84,13 @@ cannot change what it is judged against (ADR 0005, ADR 0014).
 The highest-priority worker: it takes any ticket, `windows` included (ADR 0006).
 The model runs in Google's cloud; the box runs only `agy`, git and the tests.
 
-**Overflow** — Jules taking fresh `Runner: any` tickets because the box is
-paused on quota or silent. Jules is not started otherwise (ADR 0006).
-
 **Box status issue** — one pinned, locked issue in the engine repo. The box
 rewrites it every 30 minutes with its last check-in time, its current ticket and
 step (implementing, pre-push gate red, fixing CI, waiting for quota), its last
 finished ticket, today's starts per repo, any not-ready repos, the engine commit
-it runs, and whether it is paused and until when. Times are in Central time. The dispatcher reads it to decide
-overflow. Fixed-template text only (ADR 0007).
+it runs, whether it is paused and until when, any repo the circuit breaker has
+paused, and the *stale claims* that need the developer. Times are in Central
+time. Fixed-template text only (ADR 0007).
 
 **Box silent** — the box status issue's check-in time is more than 12 hours
 old. A scheduled check then @mentions the developer.
@@ -101,35 +101,52 @@ back to the last good commit and raises a box alert (ADR 0012).
 
 **Box pause** — the `BOX_PAUSED` variable on the engine repo. When set, the
 box finishes its current ticket, claims nothing new, and reports `Paused by
-developer`, so Jules may overflow (ADR 0010).
+developer` (ADR 0010).
 
 **Box alert** — a fixed-template issue in the engine repo about the box as a
-whole, not one ticket: weekly cap reached, box silent, login expired, engine update rolled back.
+whole, not one ticket: weekly cap reached, box silent, login expired, engine
+update rolled back, a repo paused by the circuit breaker.
 
 **Dispatcher** — the part of the engine that looks at a target repo, computes the
-frontier, and starts workers on it. It keeps **no state of its own**: everything
-it knows it reads from GitHub and the Jules API on each run.
+frontier, and starts a worker on it. The box is the only dispatcher (ADR 0015).
+`dispatch --dry-run` computes the same frontier from a local clone and reports
+ticket problems; it starts nothing.
 
 **Claim** — a branch named `claim/<effort>/<NN>` in the target repo, created
 through the GitHub API before any work starts. Creation fails if it already
-exists, so two workers cannot claim one ticket. Deleted when the ticket's PR
-merges or the claim is released. The ticket file on the claim branch carries a
-`Claimed-by:` line (`box` or `jules`), so a finished ticket records who did it.
+exists, so two workers cannot claim one ticket. Deleted only when the ticket is
+*resolved* (by *prune*) or *released*. The ticket file on a box claim carries
+`Claimed-by: box`; a hand session's claim carries no `Claimed-by:` line. Older done
+tickets may read `Claimed-by: jules`, which stays valid but is never written again.
 
-**Stale claim** — a claim whose worker has shown no progress, and which the
-dispatcher releases. A Jules claim is stale after 12 hours with no live session.
-A box claim is stale after 8 hours with no checkpoint commit, whether the box is
-paused on quota or dead (ADR 0006).
+**Stale claim** — an unresolved claim the box is not resuming whose ticket
+branch has had no new commit for 8 hours (`box_stale_claim_hours`). Shown on the
+box status issue as needing the developer; never released automatically
+(ADR 0016). A box that finds its own claim gone drops the ticket.
 
-**Handoff** — Jules taking over a released box claim. It continues from the
-checkpoint if one was pushed, and otherwise starts the ticket fresh. `windows`
-tickets are never handed off. A box that finds its claim gone drops the ticket.
+**Resolved** — a ticket that is `done` on the default branch and has no open PR.
+Only a resolved ticket's claim, ticket branch, escalation issue, worktree and
+local branch are ever cleaned up. A `blocked` ticket is never resolved, however
+old (ADR 0016).
+
+**Prune** — removing what resolved tickets left behind: claims, leftover ticket
+branches, open escalation issues, worktrees and local ticket branches. Never
+touches an unresolved ticket, an orphan claim, uncommitted changes or unpushed
+commits. `engine-prune` does it, as a dry run unless told to apply; so do the
+cleanup workflow on every merge and the box once a day.
+
+**Release** — the developer's deliberate removal of an *unresolved* ticket's
+attempt so it can be claimed again: its claim and ticket branch are deleted and
+its open PR and escalation issue are closed with a comment. Only by
+`engine-prune --release`, after a dry run. Nothing releases a claim on its own.
+
+**Orphan claim** — a claim whose ticket is not on the default branch (renumbered,
+moved or deleted). Listed by every prune; removed only by a release.
 
 **Checkpoint** — `agy` commits at each acceptance-criterion boundary, and then
 the local worker pushes that commit to the ticket branch, plus a progress note
 of five lines or fewer under `## Comments`. What a resumed worker continues
-from. Jules workers do not checkpoint: a running Jules session is never cut
-off by quota.
+from.
 
 **Quota reserve** — the headroom the dispatcher keeps. Jules: never start a
 session when fewer than 10 of the rolling-24-hour allowance remain. Local worker: no pre-flight reserve (agy exposes no quota reading); it pauses on a quota error and keeps its claim. That pause is reached only once an optional Claude Sonnet fallback, when configured, has also been tried and also reports quota.
@@ -151,13 +168,13 @@ escalation; running out of fix attempts is. The box owns the fix attempts on its
 own PRs.
 
 **Escalation** — the worker gives up: three fix attempts have failed, or the
-tests cannot pass without muting or weakening them. The engine also escalates a
-*waiting session* that keeps asking after its last *auto-reply*. The ticket goes `blocked`, the
+tests cannot pass without muting or weakening them. The ticket goes `blocked`, the
 PR goes to draft, and an **escalation brief** is written under `## Comments`: the
 ticket, what each attempt tried, the exact failing output, and the one decision
 needed, ready to paste into a stronger model. An **escalation issue** is also
 opened in the ticket's target repo, labelled `escalation`, @mentioning the
-developer. It is closed once the ticket leaves `blocked`. The developer is told
+developer. It is closed once the ticket is *resolved*, or when the ticket is
+*released*. The developer is told
 through GitHub, never by email.
 
 **Gate** — the required CI check that runs the target repo's `gate_commands`,
@@ -199,19 +216,18 @@ the base branch. Check 8 holds any PR that creates one, always, whatever every
 other check says: the developer merges it by hand. A worker editing its own
 existing ticket's `Status:` or `## Comments` is not affected.
 
-**Waiting session** — a Jules session in `AWAITING_USER_FEEDBACK`: the worker
-stopped to ask a question. It is live, so its claim is kept (ADR 0004).
-
-**Auto-reply** — the engine's fixed answer to a waiting session: nobody is
-watching, decide or escalate. Sent at most `max_auto_replies` times per session
-(default 2). If the session asks again after the last one, the engine escalates the
-ticket on its claim branch and tells the session to stop.
+**Auto-reply** — the engine's fixed answer to a worker run that stopped to ask
+a question: nobody is watching, decide or escalate. The box sends it as a fresh
+agy run, at most `max_auto_replies` times per ticket (default 2), then escalates
+(ADR 0004 rules 2 and 6).
 
 **Circuit breaker** — two escalations in one target repo within 24 hours pause
-that repo's dispatch until the developer resumes it.
+that repo on the box and raise a box alert naming it. Closing that alert resumes
+the repo; escalations from before the resume do not count again (ADR 0015).
 
-**Paused** — a target repo whose dispatch is stopped (by the circuit breaker or by
-hand). Work already in flight finishes; nothing new starts.
+**Paused** — a target repo the box claims nothing new in: by the circuit
+breaker, or by the developer through `TICKET_ENGINE_PAUSED`. Work already in
+flight finishes.
 
 **Morning report** — one issue in the engine repo, rewritten daily: what merged,
 what escalated, what is held, what waits for a Windows worker, which repos are
@@ -249,11 +265,11 @@ pre-push gate sends the worker back with the failing output instead of pushing.
 
 **Not ready** — a listed repo the box will not work: red baseline, failed
 repo environment, or no `.ticket-engine.toml` on its default branch. Shown on
-the box status issue; Jules may overflow onto it.
+the box status issue.
 
 **Secrets file** — `secrets.env` on the developer's machine, outside every repo.
 The bootstrap reads it and writes each value into the target repo's GitHub
-secrets. The required keys are `JULES_API_KEY` and `PIPELINE_TOKEN`.
+secrets. The required key is `PIPELINE_TOKEN`.
 
 ---
 

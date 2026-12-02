@@ -1,4 +1,4 @@
-# 66: `add-repo` waits for the adopt merge, then creates the ruleset, runs the dry run and prints the Jules script
+# 66: `add-repo` waits for the adopt merge, then creates the ruleset and runs the dry run
 
 **Status:** ready-for-agent
 
@@ -17,8 +17,9 @@ The ruleset requires the integrity check, which exists only once the adopt PR is
 merged, so `add-repo` waits for that merge before creating it. While it waits it
 prints what the developer must merge. If the developer stops it, re-running
 resumes (the plan is recomputed). After the merge it creates the ruleset, runs the
-dispatcher dry run against a fresh clone, prints the Jules setup script unless
-Jules is off, and ends with the list of manual steps left.
+dispatcher dry run against a fresh clone, and ends with the list of manual steps
+left. Jules is removed (ADR 0015): `StepKind.jules_script` does nothing here, and
+ticket 111 deletes it.
 
 ## Acceptance criteria
 
@@ -43,13 +44,11 @@ recording fake `gh`, a fake `sleep`, and monkeypatch
   `ticket_engine.cli`; a non-zero result prints
   `dispatcher dry run reported problems (see above)` and returns 1. The folder is
   removed afterwards. One test for each, named above, with the monkeypatched dry run returning 0 and 1.
-- [ ] **The Jules script and the closing summary.** For `StepKind.jules_script`:
-  print the script from `_build_jules_setup_script(python_version, install, [])`
-  using the repo's merged `.ticket-engine.toml` values, under the heading
-  `Paste into Jules (repo settings → environment setup):`. The command ends with
+- [ ] **The closing summary.** `StepKind.jules_script` prints nothing and is treated
+  as done (ticket 111 takes it out). The command ends with
   `Still for you:` followed by one line each, only when relevant: merge the list PR
-  (URL), add the repo to the box's token (https://github.com/settings/personal-access-tokens),
-  paste the Jules script. With every step done it returns 0, and `main` no longer
+  (URL), add the repo to the box's token (https://github.com/settings/personal-access-tokens).
+  With every step done it returns 0, and `main` no longer
   prints `not implemented yet`. Test
   `test_full_run_on_a_fresh_repo_executes_every_step_in_plan_order` (scripted facts
   that change as the fake applies each step).
@@ -66,6 +65,6 @@ In CI order:
 ## Out of scope
 
 - Merging anything: the developer merges both PRs.
-- Setting the Jules script through an API.
+- Anything Jules (ADR 0015; ticket 111).
 
 ## Comments
