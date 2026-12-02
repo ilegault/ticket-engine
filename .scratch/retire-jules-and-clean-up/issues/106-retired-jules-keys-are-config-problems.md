@@ -1,6 +1,6 @@
 # 106: Retired Jules keys in `.ticket-engine.toml` are config problems in the dry run
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
