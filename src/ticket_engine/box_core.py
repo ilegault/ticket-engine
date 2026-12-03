@@ -23,13 +23,17 @@ Ticket 80 (ADR 0012): the box updates its own engine checkout between runs.
 `BoxWorld` carries the engine's default-branch head, the commit the process is
 running and the commit the launcher rolled back; `UpdateEngine` is chosen right
 after `WriteStatus`, never onto a rolled-back commit.
+
+Ticket 61 (ADR 0010 rules 2, 4, 5; ADR 0009 rule 6): repo readiness
+(cloned, token access, engine config, environment, baseline) is checked
+via pure `repo_readiness(RepoFacts)` before new claims are permitted.
 """
 from __future__ import annotations
 
 import datetime
 from dataclasses import dataclass
 
-from ticket_engine.box_status import AlertKind
+from ticket_engine.box_status import AlertKind, NotReady, NotReadyReason
 from ticket_engine.config import RepoConfig
 from ticket_engine.dispatch import DispatchCore, WorldSnapshot
 from ticket_engine.parser import Ticket
@@ -46,10 +50,12 @@ __all__ = [
     "EscalateFixes",
     "FixCI",
     "RaiseAlert",
+    "RepoFacts",
     "ResumeClaim",
     "UpdateEngine",
     "Wait",
     "WriteStatus",
+    "repo_readiness",
 ]
 
 
@@ -97,6 +103,33 @@ class BoxWorld:
     engine_head: str = ""
     running_commit: str = ""
     bad_commit: str = ""
+    not_ready: tuple[NotReady, ...] = ()
+
+
+@dataclass(frozen=True)
+class RepoFacts:
+    """Readiness facts collected for a target repository before work begins."""
+
+    cloned: bool
+    token_ok: bool
+    has_engine_config: bool
+    env_ok: bool
+    baseline_passed: bool | None = None
+
+
+def repo_readiness(facts: RepoFacts) -> NotReadyReason | None:
+    """Evaluate whether a repository is ready for the box, returning the first failure reason."""
+    if not facts.cloned:
+        return NotReadyReason.clone_failed
+    if not facts.token_ok:
+        return NotReadyReason.no_token_access
+    if not facts.has_engine_config:
+        return NotReadyReason.no_engine_config
+    if not facts.env_ok:
+        return NotReadyReason.env_failed
+    if facts.baseline_passed is False:
+        return NotReadyReason.baseline_red
+    return None
 
 
 @dataclass(frozen=True)
