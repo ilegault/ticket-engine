@@ -1,6 +1,6 @@
 # 108: The dispatch core loses its Jules-only parts
 
-**Status:** in-progress
+**Status:** done
 
 **Runner:** any
 
@@ -65,11 +65,11 @@ real parser. Nothing is faked.
 
 ## Acceptance criteria
 
-- [ ] Test `test_evaluate_starts_lowest_unclaimed_frontier_tickets_with_no_jules_fields` in `tests/test_dispatch_core.py`: three ready tickets, one claimed and one with an open PR, `concurrency = 2`; `evaluate` returns exactly one `StartTicketAction`, for the third ticket, and the result has no `box_state` or `left_for_box` attribute.
-- [ ] Test `test_evaluate_never_releases_a_claim_or_pauses_the_repo` in `tests/test_dispatch_core.py`: a snapshot with an old box claim (no commit for 20 hours) and a claim whose ticket is done returns only `StartTicketAction` objects in `actions` (no other action type).
-- [ ] Test `test_auto_reply_text_stays_for_the_box` in `tests/test_dispatch_core.py`: `dispatch.AUTO_REPLY_TEXT` is a non-empty string and `dispatch` has no attribute `evaluate_waiting_sessions`, `release_done_claims` or `count_repo_starts`.
-- [ ] Test `test_repo_config_has_no_jules_fields` in `tests/test_config.py`: `RepoConfig()` has no attribute `jules_limit`, `jules_reserve`, `jules_enabled` or `stale_claim_hours`, still has `max_auto_replies == 2` and `box_stale_claim_hours == 8`, and a config file setting `jules_limit = 5` still loads with `retired_keys == ("jules_limit",)`.
-- [ ] Existing tests still pass, including the kept scenario tests in `tests/test_dispatch_scenarios.py` and `tests/test_dispatch_core.py`, unchanged. (no test: CI's full suite)
+- [x] Test `test_evaluate_starts_lowest_unclaimed_frontier_tickets_with_no_jules_fields` in `tests/test_dispatch_core.py`: three ready tickets, one claimed and one with an open PR, `concurrency = 2`; `evaluate` returns exactly one `StartTicketAction`, for the third ticket, and the result has no `box_state` or `left_for_box` attribute.
+- [x] Test `test_evaluate_never_releases_a_claim_or_pauses_the_repo` in `tests/test_dispatch_core.py`: a snapshot with an old box claim (no commit for 20 hours) and a claim whose ticket is done returns only `StartTicketAction` objects in `actions` (no other action type).
+- [x] Test `test_auto_reply_text_stays_for_the_box` in `tests/test_dispatch_core.py`: `dispatch.AUTO_REPLY_TEXT` is a non-empty string and `dispatch` has no attribute `evaluate_waiting_sessions`, `release_done_claims` or `count_repo_starts`.
+- [x] Test `test_repo_config_has_no_jules_fields` in `tests/test_config.py`: `RepoConfig()` has no attribute `jules_limit`, `jules_reserve`, `jules_enabled` or `stale_claim_hours`, still has `max_auto_replies == 2` and `box_stale_claim_hours == 8`, and a config file setting `jules_limit = 5` still loads with `retired_keys == ("jules_limit",)`.
+- [x] Existing tests still pass, including the kept scenario tests in `tests/test_dispatch_scenarios.py` and `tests/test_dispatch_core.py`, unchanged. (no test: CI's full suite)
 
 ## Out of scope
 
@@ -87,3 +87,8 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+2026-12-03: Removed Jules-only dispatch rules, actions, and config fields (ADR 0015, ADR 0016).
+- `src/ticket_engine/dispatch.py`: removed `release_done_claims`, `evaluate_waiting_sessions`, `assemble_waiting_session_brief`, `stop_message_text`, `AUTO_REPLY_MARKER`, `STOP_MARKER`, `is_live_session_state`, `_session_source_matches`, `session_resource_name`, `count_repo_starts`, `_engine_message`, `_ordered_activities`, `LIVE_SESSION_STATES`, `_WAITING_STATE`, `_SESSION_TITLE_RE`, `ticket_repo_path`, and Jules-only action classes; trimmed `WorldSnapshot`, `DispatchResult`, `StartTicketAction`, and `DispatchCore.evaluate`; kept `AUTO_REPLY_TEXT` for the box.
+- `src/ticket_engine/config.py`: removed `jules_reserve`, `jules_limit`, `jules_enabled`, and `stale_claim_hours` from `RepoConfig` and `load_repo_config`, keeping `retired_keys` and `max_auto_replies`.
+- Tests: added `test_evaluate_starts_lowest_unclaimed_frontier_tickets_with_no_jules_fields`, `test_evaluate_never_releases_a_claim_or_pauses_the_repo`, `test_auto_reply_text_stays_for_the_box` (`tests/test_dispatch_core.py`), and `test_repo_config_has_no_jules_fields` (`tests/test_config.py`); deleted the listed Jules tests; rewrote `test_repo_config_install_keys_default`, `test_repo_config_reads_install_keys_from_toml`, and `test_render_morning_report_box_uses_dispatch_classification` in place.

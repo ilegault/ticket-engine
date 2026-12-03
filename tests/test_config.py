@@ -18,26 +18,22 @@ def test_repo_config_install_keys_default(tmp_path: pathlib.Path):
     cfg = load_repo_config(tmp_path / "nonexistent")
     assert cfg.python_version == "3.12"
     assert cfg.install == "pip install -e .[dev]"
-    assert cfg.jules_enabled is True
 
     direct_cfg = RepoConfig()
     assert direct_cfg.python_version == "3.12"
     assert direct_cfg.install == "pip install -e .[dev]"
-    assert direct_cfg.jules_enabled is True
 
 
 def test_repo_config_reads_install_keys_from_toml(tmp_path: pathlib.Path):
     config_file = tmp_path / ".ticket-engine.toml"
     config_file.write_text(
         'python_version = "3.11"\n'
-        'install = "pip install -r requirements.txt"\n'
-        "jules_enabled = false\n",
+        'install = "pip install -r requirements.txt"\n',
         encoding="utf-8",
     )
     cfg = load_repo_config(tmp_path)
     assert cfg.python_version == "3.11"
     assert cfg.install == "pip install -r requirements.txt"
-    assert cfg.jules_enabled is False
 
 
 def test_engine_config_template_declares_install_keys():
@@ -70,5 +66,21 @@ def test_load_repo_config_without_retired_keys_lists_none(tmp_path: pathlib.Path
     config_file.write_text("daily_cap = 4\n", encoding="utf-8")
     cfg = load_repo_config(tmp_path)
     assert cfg.retired_keys == ()
+
+
+def test_repo_config_has_no_jules_fields(tmp_path: pathlib.Path):
+    direct_cfg = RepoConfig()
+    assert not hasattr(direct_cfg, "jules_limit")
+    assert not hasattr(direct_cfg, "jules_reserve")
+    assert not hasattr(direct_cfg, "jules_enabled")
+    assert not hasattr(direct_cfg, "stale_claim_hours")
+    assert direct_cfg.max_auto_replies == 2
+    assert direct_cfg.box_stale_claim_hours == 8
+
+    config_file = tmp_path / ".ticket-engine.toml"
+    config_file.write_text("jules_limit = 5\n", encoding="utf-8")
+    cfg = load_repo_config(tmp_path)
+    assert cfg.retired_keys == ("jules_limit",)
+
 
 

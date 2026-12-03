@@ -19,7 +19,7 @@ from ticket_engine.dispatch import (
     WorldSnapshot,
     classify_box,
 )
-from ticket_engine.parser import ParseFinding, Ticket
+from ticket_engine.parser import ParseFinding, Ticket, TicketParser
 
 
 def make_ticket(
@@ -223,26 +223,75 @@ def test_classify_box_not_ready_repo_is_paused_other_repo_available():
     assert classify_box(box, now, box_silent_hours=12, repo=None) == "available"
 
 
-def test_dispatch_starts_jules_on_a_not_ready_repo():
-    now = datetime.datetime(2026, 10, 6, 12, 0, tzinfo=datetime.UTC)
-    tickets = [make_ticket(1, status="ready-for-agent", runner="any")]
-    box = BoxStatus(
-        checked_in_at=now,
-        state=BoxState.working,
-        current=None,
-        paused_until=None,
-        not_ready=(NotReady("owner/target", NotReadyReason.baseline_red),),
+def _parsed_ticket(number: int, status: str = "ready-for-agent") -> Ticket:
+    text = (
+        f"# {number:02d}: Ticket {number}\n\n"
+        f"**Status:** {status}\n\n"
+        "## Acceptance criteria\n\n"
+        f"- [ ] Criterion for ticket {number} (`test_ticket_{number}`)\n"
     )
+    return TicketParser().parse_text(
+        text, filename=f".scratch/effort/issues/{number:02d}-ticket-{number}.md"
+    )
+
+
+def test_evaluate_starts_lowest_unclaimed_frontier_tickets_with_no_jules_fields():
+    t1 = _parsed_ticket(1, status="ready-for-agent")
+    t2 = _parsed_ticket(2, status="ready-for-agent")
+    t3 = _parsed_ticket(3, status="ready-for-agent")
     snapshot = WorldSnapshot(
-        tickets=tickets,
-        box=box,
-        repo_name="owner/target",
-        now=now,
+        tickets=[t1, t2, t3],
+        claims={"claim/effort/01"},
+        tickets_with_open_prs=frozenset({2}),
         concurrency_limit=2,
     )
+
     result = DispatchCore().evaluate(snapshot)
-    assert result.box_state == "paused"
-    start_actions = [a for a in result.actions if isinstance(a, StartTicketAction)]
-    assert len(start_actions) >= 1
-    assert start_actions[0].ticket.number == 1
+    assert len(result.actions) == 1
+    assert isinstance(result.actions[0], StartTicketAction)
+    assert result.actions[0].ticket.number == 3
+    assert not hasattr(result, "box_state")
+    assert not hasattr(result, "left_for_box")
+
+
+def test_evaluate_never_releases_a_claim_or_pauses_the_repo():
+    now = datetime.datetime(2026, 12, 3, 12, 0, tzinfo=datetime.UTC)
+    t1 = _parsed_ticket(1, status="done")
+    t2 = _parsed_ticket(2, status="ready-for-agent")
+    t3 = _parsed_ticket(3, status="ready-for-agent")
+    from ticket_engine.dispatch import Claim
+
+    old_box_claim = Claim(
+        ref="claim/effort/02",
+        ticket_number=2,
+        effort="effort",
+        last_commit_time=now - datetime.timedelta(hours=20),
+        claimed_by="box",
+    )
+    done_claim = Claim(
+        ref="claim/effort/01",
+        ticket_number=1,
+        effort="effort",
+        last_commit_time=now - datetime.timedelta(hours=20),
+        claimed_by="box",
+    )
+    snapshot = WorldSnapshot(
+        tickets=[t1, t2, t3],
+        claims=[done_claim, old_box_claim],
+        now=now,
+    )
+
+    result = DispatchCore().evaluate(snapshot)
+    assert all(isinstance(a, StartTicketAction) for a in result.actions)
+
+
+def test_auto_reply_text_stays_for_the_box():
+    import ticket_engine.dispatch as dispatch
+
+    assert isinstance(dispatch.AUTO_REPLY_TEXT, str)
+    assert dispatch.AUTO_REPLY_TEXT.strip() != ""
+    assert not hasattr(dispatch, "evaluate_waiting_sessions")
+    assert not hasattr(dispatch, "release_done_claims")
+    assert not hasattr(dispatch, "count_repo_starts")
+
 
