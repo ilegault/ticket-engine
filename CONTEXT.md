@@ -148,8 +148,7 @@ the local worker pushes that commit to the ticket branch, plus a progress note
 of five lines or fewer under `## Comments`. What a resumed worker continues
 from.
 
-**Quota reserve** — the headroom the dispatcher keeps. Jules: never start a
-session when fewer than 10 of the rolling-24-hour allowance remain. Local worker: no pre-flight reserve (agy exposes no quota reading); it pauses on a quota error and keeps its claim. That pause is reached only once an optional Claude Sonnet fallback, when configured, has also been tried and also reports quota.
+**Quota reserve** — the headroom the dispatcher keeps. Local worker: no pre-flight reserve (agy exposes no quota reading); it pauses on a quota error and keeps its claim. That pause is reached only once an optional Claude Sonnet fallback, when configured, has also been tried and also reports quota.
 
 **Daily cap** — the most tickets the dispatcher will start in one target repo in
 24 hours. A blast-radius limit, not a quota limit. Configured per repo.

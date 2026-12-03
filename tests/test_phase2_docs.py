@@ -27,7 +27,7 @@ def test_context_quota_reserve_no_pre_flight_for_local_worker():
     ) in text
     assert (
         "Jules: never start a\nsession when fewer than 10 of the rolling-24-hour allowance remain."
-        in text
+        not in text
     )
 
 
@@ -40,8 +40,30 @@ def test_context_local_worker_and_checkpoint():
 def test_issue_tracker_documents_claimed_by():
     text = ISSUE_TRACKER_PATH.read_text(encoding="utf-8")
     assert (
-        "- A `Claimed-by:` line (`box` or `jules`) is written under `Status:` "
-        "when a worker claims the ticket. Workers keep it; status words are unchanged."
+        "- A `Claimed-by: box` line is written under `Status:` when the box claims the ticket. "
+        "A hand session writes none. Older done tickets may read `Claimed-by: jules`, "
+        "which stays valid but is never written again. Status words are unchanged."
+    ) in text
+
+
+def test_context_has_no_jules_quota_sentence():
+    text = CONTEXT_PATH.read_text(encoding="utf-8")
+    assert "rolling-24-hour allowance" not in text
+    paragraphs = text.split("\n\n")
+    jules_paragraphs = [p for p in paragraphs if "jules" in p.lower()]
+    assert len(jules_paragraphs) == 1
+    claim_para = jules_paragraphs[0]
+    assert claim_para.startswith("**Claim**")
+    assert "jules" not in claim_para.replace("Claimed-by: jules", "").lower()
+
+
+def test_issue_tracker_says_only_the_box_writes_claimed_by():
+    text = ISSUE_TRACKER_PATH.read_text(encoding="utf-8")
+    assert "(`box` or `jules`)" not in text
+    assert (
+        "- A `Claimed-by: box` line is written under `Status:` when the box claims the ticket. "
+        "A hand session writes none. Older done tickets may read `Claimed-by: jules`, "
+        "which stays valid but is never written again. Status words are unchanged."
     ) in text
 
 

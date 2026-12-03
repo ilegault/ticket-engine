@@ -1,6 +1,6 @@
 # 113: The glossary and the issue-tracker doc finish the Jules removal
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Runner:** any
 
@@ -36,9 +36,9 @@ It changes `CONTEXT.md` and is held for the developer.
 
 ## Acceptance criteria
 
-- [ ] Test `test_context_has_no_jules_quota_sentence` in `tests/test_phase2_docs.py`: `CONTEXT.md` contains no `rolling-24-hour allowance`, and the only `jules` (any case) left in it is inside the **Claim** entry's `Claimed-by: jules` sentence.
-- [ ] Test `test_issue_tracker_says_only_the_box_writes_claimed_by` in `tests/test_phase2_docs.py`: `docs/agents/issue-tracker.md` contains the new line verbatim and no `` (`box` or `jules`) ``.
-- [ ] Existing tests still pass. (no test: CI's full suite)
+- [x] Test `test_context_has_no_jules_quota_sentence` in `tests/test_phase2_docs.py`: `CONTEXT.md` contains no `rolling-24-hour allowance`, and the only `jules` (any case) left in it is inside the **Claim** entry's `Claimed-by: jules` sentence.
+- [x] Test `test_issue_tracker_says_only_the_box_writes_claimed_by` in `tests/test_phase2_docs.py`: `docs/agents/issue-tracker.md` contains the new line verbatim and no `` (`box` or `jules`) ``.
+- [x] Existing tests still pass. (no test: CI's full suite)
 
 ## Out of scope
 
@@ -55,3 +55,9 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+### 2026-12-03
+- Removed the Jules quota-reserve sentence from `CONTEXT.md` (**Quota reserve** entry), keeping the local-worker and Sonnet fallback sentences intact.
+- Updated `docs/agents/issue-tracker.md` to state that `Claimed-by: box` is written only by the box, hand sessions write none, and older `Claimed-by: jules` lines stay valid but are never written again.
+- Rewrote `test_context_quota_reserve_no_pre_flight_for_local_worker` and `test_issue_tracker_documents_claimed_by` in place in `tests/test_phase2_docs.py`, and added `test_context_has_no_jules_quota_sentence` and `test_issue_tracker_says_only_the_box_writes_claimed_by` (both seen failing before the doc edits, then passing).
+- Local gate passed: `ruff check .`, `python scripts/check_tests_first.py`, `pytest -q tests/test_phase2_docs.py tests/test_sonnet_fallback_docs.py` (8 passed).
