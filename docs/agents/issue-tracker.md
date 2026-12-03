@@ -20,7 +20,7 @@ reviewer needs may be written there.
   `None`
 - Acceptance criteria are `- [ ]` checkboxes, ticked individually as they are met
 - Conversation appends at the bottom under a `## Comments` heading, dated `YYYY-MM-DD`
-- A `Claimed-by:` line (`box` or `jules`) is written under `Status:` when a worker claims the ticket. Workers keep it; status words are unchanged.
+- A `Claimed-by: box` line is written under `Status:` when the box claims the ticket. A hand session writes none. Older done tickets may read `Claimed-by: jules`, which stays valid but is never written again. Status words are unchanged.
 
 ## Writing acceptance criteria
 
