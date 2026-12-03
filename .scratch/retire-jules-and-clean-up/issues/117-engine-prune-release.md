@@ -1,6 +1,6 @@
 # 117: `engine-prune --release <effort>/<NN>` releases an unresolved ticket on purpose
 
-**Status:** in-progress
+**Status:** done
 
 **Runner:** any
 
@@ -39,11 +39,11 @@ A PR is closed before its head branch is deleted.
 
 ## Acceptance criteria
 
-- [ ] Test `test_release_of_an_escalated_ticket_closes_and_deletes_in_order` in `tests/test_prune.py`: an unresolved ticket with a draft pull, an escalation issue, a claim and a ticket branch plans `ClosePull`, `CloseIssue`, then `DeleteRemoteBranch` for the ticket branch and for the claim, each comment exactly as stated.
-- [ ] Test `test_release_of_a_resolved_ticket_does_nothing` in `tests/test_prune.py`: no actions; the kept reason is `already resolved; run engine-prune`.
-- [ ] Test `test_release_removes_an_orphan_claim` in `tests/test_prune.py`: a claim with no ticket on the default branch is deleted by its release.
-- [ ] Test `test_release_flag_is_validated_and_dry_run_by_default` in `tests/test_prune_command.py`: `--release 61` exits 2 with the stated message; `--release add-repo/61` without `--apply` makes no write call; with `--apply` the fake GitHub client sees `comment_on_issue` and `close_pull` before `delete_branch` for the same pull's head.
-- [ ] Test `test_github_client_closes_a_pull` in `tests/test_github_adapter.py`: `close_pull` sends `PATCH` to `/repos/<repo>/pulls/<n>` with `{"state": "closed"}`.
+- [x] Test `test_release_of_an_escalated_ticket_closes_and_deletes_in_order` in `tests/test_prune.py`: an unresolved ticket with a draft pull, an escalation issue, a claim and a ticket branch plans `ClosePull`, `CloseIssue`, then `DeleteRemoteBranch` for the ticket branch and for the claim, each comment exactly as stated.
+- [x] Test `test_release_of_a_resolved_ticket_does_nothing` in `tests/test_prune.py`: no actions; the kept reason is `already resolved; run engine-prune`.
+- [x] Test `test_release_removes_an_orphan_claim` in `tests/test_prune.py`: a claim with no ticket on the default branch is deleted by its release.
+- [x] Test `test_release_flag_is_validated_and_dry_run_by_default` in `tests/test_prune_command.py`: `--release 61` exits 2 with the stated message; `--release add-repo/61` without `--apply` makes no write call; with `--apply` the fake GitHub client sees `comment_on_issue` and `close_pull` before `delete_branch` for the same pull's head.
+- [x] Test `test_github_client_closes_a_pull` in `tests/test_github_adapter.py`: `close_pull` sends `PATCH` to `/repos/<repo>/pulls/<n>` with `{"state": "closed"}`.
 
 ## Out of scope
 
@@ -61,3 +61,5 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+2026-12-03: Implemented `engine-prune --release <effort>/<NN>` across `prune.py` (`ClosePull`, `plan_release`, `render_prune_plan`), `prune_command.py` (`--release` validation, dry-run/apply wiring, `ClosePull` execution), and `github.py` (`GitHubClient.close_pull`). Verified all five acceptance-criteria tests (`test_release_of_an_escalated_ticket_closes_and_deletes_in_order`, `test_release_of_a_resolved_ticket_does_nothing`, `test_release_removes_an_orphan_claim`, `test_release_flag_is_validated_and_dry_run_by_default`, `test_github_client_closes_a_pull`) failed before implementation and pass after, with `ruff check .`, `scripts/check_tests_first.py`, and the touched pytest files all green.

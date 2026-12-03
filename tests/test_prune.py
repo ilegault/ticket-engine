@@ -15,6 +15,7 @@ import pathlib
 from ticket_engine.parser import Ticket, TicketParser
 from ticket_engine.prune import (
     CloseIssue,
+    ClosePull,
     DeleteLocalBranch,
     DeleteRemoteBranch,
     EscalationIssue,
@@ -26,6 +27,7 @@ from ticket_engine.prune import (
     RemoveWorktree,
     Worktree,
     plan_prune,
+    plan_release,
     render_prune_plan,
 )
 
@@ -289,4 +291,73 @@ def test_main_checkout_and_unresolved_worktrees_are_never_planned():
     assert plan.actions == ()
     assert plan.kept == (
         Kept(target=wt_ready, ticket="add-repo/61", reason="not done", scope="local"),
+    )
+
+
+def test_release_of_an_escalated_ticket_closes_and_deletes_in_order():
+    t_blocked = _parse_ticket("add-repo", 61, "box-checks", "blocked")
+    expected_comment = (
+        "Released by the developer with engine-prune --release: "
+        "the claim and ticket branch were deleted so the ticket can be claimed again."
+    )
+    world = PruneWorld(
+        tickets=(t_blocked,),
+        claim_branches=("claim/add-repo/61", "claim/add-repo/62"),
+        ticket_branches=("ticket/add-repo-61-box-checks", "ticket/add-repo-62-other"),
+        open_pulls=(
+            OpenPull(number=44, head="ticket/add-repo-61-box-checks"),
+            OpenPull(number=45, head="ticket/add-repo-62-other"),
+        ),
+        escalation_issues=(
+            EscalationIssue(number=10, title="Escalation: add-repo-61 box-checks"),
+            EscalationIssue(number=11, title="Escalation: add-repo-62 other"),
+        ),
+    )
+
+    plan = plan_release(world, "add-repo", 61)
+
+    assert plan == PrunePlan(
+        actions=(
+            ClosePull(number=44, ticket="add-repo/61", comment=expected_comment),
+            CloseIssue(number=10, ticket="add-repo/61", comment=expected_comment),
+            DeleteRemoteBranch(branch="ticket/add-repo-61-box-checks", ticket="add-repo/61"),
+            DeleteRemoteBranch(branch="claim/add-repo/61", ticket="add-repo/61"),
+        ),
+        kept=(),
+    )
+    rendered = render_prune_plan(plan, applied=False)
+    assert "  close PR #44 (add-repo/61)" in rendered
+
+
+def test_release_of_a_resolved_ticket_does_nothing():
+    t_done = _parse_ticket("add-repo", 61, "box-checks", "done")
+    world = PruneWorld(
+        tickets=(t_done,),
+        claim_branches=("claim/add-repo/61",),
+        ticket_branches=(),
+        open_pulls=(),
+        escalation_issues=(),
+    )
+
+    plan = plan_release(world, "add-repo", 61)
+
+    assert plan.actions == ()
+    assert len(plan.kept) == 1
+    assert plan.kept[0].reason == "already resolved; run engine-prune"
+
+
+def test_release_removes_an_orphan_claim():
+    world = PruneWorld(
+        tickets=(),
+        claim_branches=("claim/old/07",),
+        ticket_branches=(),
+        open_pulls=(),
+        escalation_issues=(),
+    )
+
+    plan = plan_release(world, "old", 7)
+
+    assert plan == PrunePlan(
+        actions=(DeleteRemoteBranch(branch="claim/old/07", ticket="old/07"),),
+        kept=(),
     )

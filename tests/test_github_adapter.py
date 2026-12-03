@@ -583,3 +583,20 @@ def test_github_client_lists_branches_and_open_pulls_and_comments():
         ("GET", "/repos/owner/repo/pulls?state=open&per_page=100", None),
         ("POST", "/repos/owner/repo/issues/7/comments", {"body": "Closed by engine-prune."}),
     ]
+
+
+def test_github_client_closes_a_pull():
+    client = GitHubClient(token="mock_token")
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def fake_request(method, endpoint, body=None, *, expected_codes=()):
+        calls.append((method, endpoint, body))
+        return {"number": 44, "state": "closed"}
+
+    with patch.object(client, "_request", side_effect=fake_request):
+        resp = client.close_pull("owner/repo", 44)
+
+    assert resp["state"] == "closed"
+    assert calls == [
+        ("PATCH", "/repos/owner/repo/pulls/44", {"state": "closed"}),
+    ]

@@ -326,6 +326,11 @@ class GitHubClient:
         endpoint = f"/repos/{repo}/pulls/{pr_number}"
         return self._request("PATCH", endpoint, {"draft": True})
 
+    def close_pull(self, repo: str, number: int) -> dict[str, Any]:
+        """Close a pull request via `PATCH` with `state: closed`."""
+        endpoint = f"/repos/{repo}/pulls/{number}"
+        return self._request("PATCH", endpoint, {"state": "closed"})
+
     def merge_pull_request(
         self, repo: str, pr_number: int, merge_method: str = "merge"
     ) -> dict[str, Any] | None:
