@@ -43,3 +43,22 @@ def test_gate_workflow_installs_the_engine_and_runs_engine_gate() -> None:
         in text
     )
     assert re.search(r"^\s+run: engine-gate\s*$", text, re.MULTILINE)
+
+
+def test_engine_has_no_dispatch_workflow() -> None:
+    workflows_dir = WORKFLOW.parent
+    assert not (workflows_dir / "dispatch.yml").exists()
+    for workflow_file in sorted(workflows_dir.iterdir()):
+        if not workflow_file.is_file():
+            continue
+        content = workflow_file.read_text(encoding="utf-8")
+        assert "JULES_API_KEY" not in content, f"{workflow_file.name} still references JULES_API_KEY"
+        assert "dispatch.yml@" not in content, f"{workflow_file.name} still references dispatch.yml@"
+
+
+def test_box_silent_check_and_morning_report_workflows_remain() -> None:
+    workflows_dir = WORKFLOW.parent
+    assert (workflows_dir / "box-silent-check.yml").is_file()
+    morning_report = workflows_dir / "morning-report.yml"
+    assert morning_report.is_file()
+    assert "scripts/run_morning_report.py" in morning_report.read_text(encoding="utf-8")
