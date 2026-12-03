@@ -165,7 +165,7 @@ def apply_plan(plan: PrunePlan, repo: str, github: Any) -> list[str]:
             detail = f"HTTP {exc.code}"
             logger.warning("Prune action failed (%s on %s): %s", label, repo, detail)
             failures.append(f"failed: {label} ({detail})")
-        except Exception as exc:
+        except (urllib.error.URLError, OSError, ValueError, RuntimeError) as exc:
             detail = type(exc).__name__
             logger.warning("Prune action failed (%s on %s): %s", label, repo, detail)
             failures.append(f"failed: {label} ({detail})")
