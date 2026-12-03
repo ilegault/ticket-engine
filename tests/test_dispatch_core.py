@@ -286,7 +286,7 @@ def test_evaluate_never_releases_a_claim_or_pauses_the_repo():
 
 
 def test_auto_reply_text_stays_for_the_box():
-    import ticket_engine.dispatch as dispatch
+    from ticket_engine import dispatch
 
     assert isinstance(dispatch.AUTO_REPLY_TEXT, str)
     assert dispatch.AUTO_REPLY_TEXT.strip() != ""
