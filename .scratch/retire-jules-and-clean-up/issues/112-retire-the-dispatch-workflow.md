@@ -1,6 +1,6 @@
 # 112: Retire the dispatch workflow
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Runner:** any
 
@@ -28,9 +28,9 @@ by the developer (ticket 123); this ticket cannot reach them.
 
 ## Acceptance criteria
 
-- [ ] Test `test_engine_has_no_dispatch_workflow` in `tests/test_gate_workflow.py`: `.github/workflows/dispatch.yml` does not exist, and no file under `.github/workflows/` contains `JULES_API_KEY` or `dispatch.yml@`.
-- [ ] Test `test_box_silent_check_and_morning_report_workflows_remain` in `tests/test_gate_workflow.py`: `box-silent-check.yml` and `morning-report.yml` exist and `morning-report.yml` still runs `scripts/run_morning_report.py`.
-- [ ] Existing tests still pass. (no test: CI's full suite)
+- [x] Test `test_engine_has_no_dispatch_workflow` in `tests/test_gate_workflow.py`: `.github/workflows/dispatch.yml` does not exist, and no file under `.github/workflows/` contains `JULES_API_KEY` or `dispatch.yml@`.
+- [x] Test `test_box_silent_check_and_morning_report_workflows_remain` in `tests/test_gate_workflow.py`: `box-silent-check.yml` and `morning-report.yml` exist and `morning-report.yml` still runs `scripts/run_morning_report.py`.
+- [x] Existing tests still pass. (no test: CI's full suite)
 
 ## Out of scope
 
@@ -47,3 +47,8 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+Summary (2026-12-03):
+- Deleted `.github/workflows/dispatch.yml` and removed `JULES_API_KEY` from `.github/workflows/morning-report.yml`; `box-silent-check.yml` is unchanged.
+- Added `test_engine_has_no_dispatch_workflow` (seen failing before the workflow changes) and `test_box_silent_check_and_morning_report_workflows_remain` to `tests/test_gate_workflow.py`, covering criteria 1 and 2.
+- Local gate green (`ruff check .`, `python scripts/check_tests_first.py`, `pytest -q tests/test_gate_workflow.py` — 5 passed). Touches `.github/`, so this PR is held (`Auto-merge: no`) for developer approval.
