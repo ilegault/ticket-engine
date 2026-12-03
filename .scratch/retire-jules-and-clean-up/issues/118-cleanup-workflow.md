@@ -1,6 +1,6 @@
 # 118: The cleanup workflow prunes a repo's GitHub side whenever a PR merges
 
-**Status:** in-progress
+**Status:** done
 
 **Runner:** any
 
@@ -54,10 +54,10 @@ the next merge. Held: it changes `.github/`.
 
 ## Acceptance criteria
 
-- [ ] Test `test_cleanup_workflow_runs_only_on_a_merged_pr` in `tests/test_cleanup_workflow.py`: the file has `workflow_call:`, `types: [closed]` and the job condition `github.event.pull_request.merged == true`.
-- [ ] Test `test_cleanup_workflow_has_exactly_the_stated_permissions` in `tests/test_cleanup_workflow.py`: `contents: write`, `issues: write`, `pull-requests: read`, and no other `write` permission.
-- [ ] Test `test_cleanup_workflow_prunes_remote_only_with_apply` in `tests/test_cleanup_workflow.py`: it runs `engine-prune . --remote-only --apply` with `GITHUB_TOKEN: ${{ github.token }}` and checks out with `fetch-depth: 0`.
-- [ ] Existing tests still pass. (no test: CI's full suite)
+- [x] Test `test_cleanup_workflow_runs_only_on_a_merged_pr` in `tests/test_cleanup_workflow.py`: the file has `workflow_call:`, `types: [closed]` and the job condition `github.event.pull_request.merged == true`.
+- [x] Test `test_cleanup_workflow_has_exactly_the_stated_permissions` in `tests/test_cleanup_workflow.py`: `contents: write`, `issues: write`, `pull-requests: read`, and no other `write` permission.
+- [x] Test `test_cleanup_workflow_prunes_remote_only_with_apply` in `tests/test_cleanup_workflow.py`: it runs `engine-prune . --remote-only --apply` with `GITHUB_TOKEN: ${{ github.token }}` and checks out with `fetch-depth: 0`.
+- [x] Existing tests still pass. (no test: CI's full suite)
 
 ## Out of scope
 
@@ -74,3 +74,5 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+2026-12-03: Added `.github/workflows/cleanup.yml` (reusable `workflow_call` + `pull_request: types: [closed]`, `if: github.event.pull_request.merged == true`, `contents: write`, `issues: write`, `pull-requests: read`, `fetch-depth: 0`, Python 3.12, editable install on `ticket-engine` or `@v1` elsewhere, `engine-prune . --remote-only --apply` with `GITHUB_TOKEN: ${{ github.token }}`) and `tests/test_cleanup_workflow.py` (`test_cleanup_workflow_runs_only_on_a_merged_pr`, `test_cleanup_workflow_has_exactly_the_stated_permissions`, `test_cleanup_workflow_prunes_remote_only_with_apply`). Local gate (`ruff check .`, `check_tests_first.py`, `pytest -q tests/test_cleanup_workflow.py tests/test_gate_workflow.py`: 8 passed) green. Note: `Auto-merge: no` and touches `.github/`, so this PR is held for developer merge.
