@@ -1,16 +1,14 @@
-"""Command line interface for ticket-engine dispatch and local worker.
+"""Command line interface for ticket-engine dispatch dry-run and local worker.
 
 WHY THIS EXISTS
 ---------------
-Phase 1 Spec §Implementation Decisions and Ticket 01/06/09 Acceptance Criteria
-require:
-1. `dispatch --dry-run <path-to-clone>`: dry-run mode inspecting frontier, actions,
-   skipped windows tickets, and parse findings without taking live actions.
-2. `dispatch [path]`: live dispatch mode connecting GitHub and Jules APIs using
-   `PIPELINE_TOKEN` and `JULES_API_KEY` to claim frontier tickets and start Jules sessions.
-3. `work-windows`: local worker command that finds Runner: windows frontier tickets
+Phase 1 Spec §Implementation Decisions and ADR 0015 require:
+1. `dispatch [--dry-run] <path-to-clone>`: dry-run mode inspecting frontier,
+   actions, skipped windows tickets, ticket lint, config problems, and parse
+   findings without taking live actions.
+2. `work-windows`: local worker command that finds Runner: windows frontier tickets
    across the developer's local clones, claims one, and works it with the Antigravity CLI.
-4. Privacy invariant (ADR 0002): Never prints secrets or prompts to stdout/stderr.
+3. Privacy invariant (ADR 0002): Never prints secrets or prompts to stdout/stderr.
 """
 from __future__ import annotations
 
@@ -25,10 +23,7 @@ from ticket_engine.config import load_repo_config
 from ticket_engine.dispatch import DispatchCore, StartTicketAction, WorldSnapshot
 from ticket_engine.github import GitHubClient
 from ticket_engine.integrity import collect_test_names
-from ticket_engine.jules import JulesClient
-from ticket_engine.live_dispatch import LiveDispatcher
 from ticket_engine.parser import Ticket, TicketParser
-from ticket_engine.run_report import build_run_report, write_step_summary
 from ticket_engine.ticket_lint import lint_tickets
 
 logger = logging.getLogger(__name__)
@@ -142,45 +137,6 @@ def run_dispatch_dry_run(path_str: str, concurrency_limit: int = 2) -> int:
     return 0
 
 
-def run_live_dispatch_cli(
-    path_str: str,
-    repo: str,
-    pipeline_token: str,
-    jules_api_key: str,
-    paused: bool = False,
-) -> int:
-    repo_path = pathlib.Path(path_str).resolve()
-    if not repo_path.exists():
-        print(f"Error: Path '{path_str}' does not exist.", file=sys.stderr)
-        return 1
-
-    tickets = load_tickets_from_path(repo_path)
-    config = load_repo_config(repo_path)
-
-    github_client = GitHubClient(token=pipeline_token)
-    jules_client = JulesClient(api_key=jules_api_key)
-
-    dispatcher = LiveDispatcher(
-        repo=repo,
-        github_client=github_client,
-        jules_client=jules_client,
-        config=config,
-        paused=paused,
-    )
-
-    started = dispatcher.dispatch(tickets=tickets)
-    print(f"Dispatched {len(started)} ticket(s) to Jules workers.")
-    for t in started:
-        print(f"  - Started ticket {t.number:02d}: {t.title}")
-
-    # End-of-run report: to the log, and to the Actions run summary page when present.
-    report = build_run_report(tickets, dispatcher.last_run)
-    print()
-    print(report)
-    write_step_summary(report)
-    return 0
-
-
 def run_work_windows(config_path: str | None, pipeline_token: str | None) -> int:
     """Entry point for the work-windows command."""
     from ticket_engine.agy import AgyDriver
@@ -237,51 +193,10 @@ def main(argv: list[str] | None = None) -> int:
         default=2,
         help="Maximum tickets in flight per repo (default: 2)",
     )
-    parser.add_argument(
-        "--repo",
-        default=os.environ.get("GITHUB_REPOSITORY"),
-        help="Target repository in owner/repo format (or GITHUB_REPOSITORY env var)",
-    )
-    parser.add_argument(
-        "--token",
-        default=os.environ.get("PIPELINE_TOKEN"),
-        help="GitHub pipeline token (or PIPELINE_TOKEN env var)",
-    )
-    parser.add_argument(
-        "--jules-key",
-        default=os.environ.get("JULES_API_KEY"),
-        help="Jules API key (or JULES_API_KEY env var)",
-    )
-    parser.add_argument(
-        "--paused",
-        action="store_true",
-        help="Flag indicating repository dispatch is paused",
-    )
 
     args = parser.parse_args(argv)
 
-    if args.dry_run_path:
-        return run_dispatch_dry_run(args.dry_run_path, concurrency_limit=args.concurrency)
-
-    target_path = args.path or "."
-    pipeline_token = args.token
-    jules_api_key = args.jules_key
-    repo = args.repo
-
-    paused_var = os.environ.get("TICKET_ENGINE_PAUSED")
-    is_paused = args.paused or (
-        bool(paused_var) and paused_var.strip().lower() not in ("0", "false", "no", "")
-    )
-
-    if pipeline_token and jules_api_key and repo:
-        return run_live_dispatch_cli(
-            path_str=target_path,
-            repo=repo,
-            pipeline_token=pipeline_token,
-            jules_api_key=jules_api_key,
-            paused=is_paused,
-        )
-
+    target_path = args.dry_run_path or args.path or "."
     return run_dispatch_dry_run(target_path, concurrency_limit=args.concurrency)
 
 

@@ -14,11 +14,9 @@ WHY THIS EXISTS
 from __future__ import annotations
 
 import datetime
-from unittest.mock import MagicMock
 
 import pytest
 
-from ticket_engine.config import RepoConfig
 from ticket_engine.dispatch import (
     Claim,
     DispatchCore,
@@ -27,7 +25,6 @@ from ticket_engine.dispatch import (
     count_repo_starts,
     is_live_session_state,
 )
-from ticket_engine.live_dispatch import LiveDispatcher
 from ticket_engine.parser import Ticket
 
 REPO = "owner/Slackbot"
@@ -105,23 +102,6 @@ def test_finished_session_does_not_protect_a_stale_claim():
     assert released == ["claim/phase-1/40"]
 
 
-def test_live_dispatch_keeps_claim_for_done_ticket_while_its_session_is_waiting():
-    github = MagicMock()
-    github.get_default_branch_sha.return_value = "base123sha"
-    github.list_claim_branches.return_value = ["claim/phase-1/01"]
-    github.get_repo_variable.return_value = None
-    jules = MagicMock()
-    jules.count_recent_sessions.return_value = 0
-    jules.list_sessions.return_value = [session("AWAITING_USER_FEEDBACK", number=1)]
-
-    dispatcher = LiveDispatcher(
-        repo=REPO, github_client=github, jules_client=jules, config=RepoConfig(), skill_text="# s"
-    )
-    dispatcher.dispatch(tickets=[make_ticket(1, status="done")])
-
-    github.delete_branch.assert_not_called()
-
-
 # --- per-repo daily start count -------------------------------------------
 
 
@@ -142,51 +122,3 @@ def test_count_repo_starts_ignores_sessions_without_a_usable_timestamp():
     missing = session()
     del missing["createTime"]
     assert count_repo_starts([bad, missing], repo=REPO, now=NOW, hours=24) == 0
-
-
-def test_many_old_and_other_repo_sessions_do_not_hit_the_daily_cap():
-    # Twelve finished sessions: some for other repos, the rest days old. Under the
-    # old count this was 12 >= daily_cap 10 and nothing ever started again.
-    old = [session(repo=REPO, number=n, hours_ago=48) for n in range(1, 7)]
-    other = [session(repo="owner/TDS-T8", number=n, hours_ago=1) for n in range(1, 7)]
-    github = MagicMock()
-    github.get_default_branch_sha.return_value = "base123sha"
-    github.list_claim_branches.return_value = []
-    github.create_claim_branch.return_value = True
-    github.get_repo_variable.return_value = None
-    jules = MagicMock()
-    jules.count_recent_sessions.return_value = 12
-    jules.list_sessions.return_value = old + other
-
-    dispatcher = LiveDispatcher(
-        repo=REPO,
-        github_client=github,
-        jules_client=jules,
-        config=RepoConfig(daily_cap=10),
-        skill_text="# s",
-    )
-    started = dispatcher.dispatch(tickets=[make_ticket(41)])
-
-    assert [t.number for t in started] == [41]
-
-
-def test_daily_cap_still_stops_starts_once_reached():
-    recent = [session(repo=REPO, number=n, hours_ago=0.5) for n in range(1, 4)]
-    github = MagicMock()
-    github.get_default_branch_sha.return_value = "base123sha"
-    github.list_claim_branches.return_value = []
-    github.create_claim_branch.return_value = True
-    github.get_repo_variable.return_value = None
-    jules = MagicMock()
-    jules.count_recent_sessions.return_value = 3
-    jules.list_sessions.return_value = recent
-
-    dispatcher = LiveDispatcher(
-        repo=REPO,
-        github_client=github,
-        jules_client=jules,
-        config=RepoConfig(daily_cap=3),
-        skill_text="# s",
-    )
-
-    assert dispatcher.dispatch(tickets=[make_ticket(41)]) == []

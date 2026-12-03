@@ -404,25 +404,6 @@ def test_run_report_lists_ticket_problems():
     )
 
 
-def test_live_dispatch_reports_lint_findings(tmp_path):
-    from ticket_engine.live_dispatch import LiveDispatcher
-
-    github = MagicMock()
-    github.get_default_branch_sha.return_value = "sha"
-    github.list_claim_branches.return_value = []
-    github.get_repo_variable.return_value = None
-    github.create_claim_branch.return_value = True
-    jules = MagicMock()
-    jules.count_recent_sessions.return_value = 0
-    jules.list_sessions.return_value = []
-    d = LiveDispatcher(repo="owner/Slackbot", github_client=github, jules_client=jules,
-                       config=RepoConfig(), skill_text="# s")
-    started = d.dispatch([parse(TICKET_49_SHAPE)])
-    assert started == []
-    jules.create_session.assert_not_called()
-    assert 49 in d.last_run.lint_findings
-
-
 def test_dry_run_prints_ticket_problems(tmp_path, capsys):
     issues = tmp_path / ".scratch" / "bom" / "issues"
     issues.mkdir(parents=True)
