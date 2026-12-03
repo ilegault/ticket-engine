@@ -20,6 +20,7 @@ box-worker = "ticket_engine.box_worker:main"
 add-repo = "ticket_engine.add_repo:main"
 engine-gate = "ticket_engine.gate:main"
 box-launcher = "ticket_engine.launcher:main"
+engine-prune = "ticket_engine.prune_command:main"
 
 [tool.ruff]
 line-length = 100

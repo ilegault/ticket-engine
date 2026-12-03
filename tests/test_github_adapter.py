@@ -547,3 +547,39 @@ def test_get_job_log_tail_returns_the_tail_and_empty_on_error():
         assert client.get_job_log_tail("owner/repo", 42) == ""
     with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("down")):
         assert client.get_job_log_tail("owner/repo", 42) == ""
+
+
+def test_github_client_lists_branches_and_open_pulls_and_comments():
+    """Ticket 115: list_branches, list_open_pulls, and comment_on_issue hit expected endpoints."""
+    client = GitHubClient(token="mock_token")
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def fake_request(method, endpoint, body=None, *, expected_codes=()):
+        calls.append((method, endpoint, body))
+        if "matching-refs" in endpoint:
+            return [
+                {"ref": "refs/heads/ticket/e-01-a"},
+                {"ref": "refs/heads/ticket/e-02-b"},
+            ]
+        if "/pulls" in endpoint:
+            return [
+                {"number": 12, "head": {"ref": "ticket/e-03-c"}},
+                {"number": 15, "head": {"ref": "claim/e/04"}},
+            ]
+        if "/comments" in endpoint:
+            return {"id": 99, "body": body["body"]}
+        raise AssertionError(f"Unexpected endpoint: {endpoint}")
+
+    with patch.object(client, "_request", side_effect=fake_request):
+        branches = client.list_branches("owner/repo", "ticket/")
+        pulls = client.list_open_pulls("owner/repo")
+        comment = client.comment_on_issue("owner/repo", 7, "Closed by engine-prune.")
+
+    assert branches == ["ticket/e-01-a", "ticket/e-02-b"]
+    assert pulls == [(12, "ticket/e-03-c"), (15, "claim/e/04")]
+    assert comment["id"] == 99
+    assert calls == [
+        ("GET", "/repos/owner/repo/git/matching-refs/heads/ticket/", None),
+        ("GET", "/repos/owner/repo/pulls?state=open&per_page=100", None),
+        ("POST", "/repos/owner/repo/issues/7/comments", {"body": "Closed by engine-prune."}),
+    ]

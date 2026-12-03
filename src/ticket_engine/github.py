@@ -183,16 +183,15 @@ class GitHubClient:
                 return False
             raise
 
-    def list_claim_branches(self, repo: str) -> list[str]:
-        """List active claim branch names for the repo."""
-        endpoint = f"/repos/{repo}/git/matching-refs/heads/claim/"
+    def list_branches(self, repo: str, prefix: str) -> list[str]:
+        """List branch names matching `prefix` via Git matching-refs API."""
+        endpoint = f"/repos/{repo}/git/matching-refs/heads/{prefix}"
         try:
             refs = self._request("GET", endpoint, expected_codes=(404,))
             if isinstance(refs, list):
                 result = []
                 for item in refs:
                     if isinstance(item, dict) and "ref" in item:
-                        # strip refs/heads/
                         ref_str = str(item["ref"]).removeprefix("refs/heads/")
                         result.append(ref_str)
                 return result
@@ -201,6 +200,25 @@ class GitHubClient:
             if exc.code == 404:
                 return []
             raise
+
+    def list_claim_branches(self, repo: str) -> list[str]:
+        """List active claim branch names for the repo."""
+        return self.list_branches(repo, "claim/")
+
+    def list_open_pulls(self, repo: str) -> list[tuple[int, str]]:
+        """List `(number, head_ref)` for every open pull request."""
+        prs = self._request("GET", f"/repos/{repo}/pulls?state=open&per_page=100")
+        result: list[tuple[int, str]] = []
+        if isinstance(prs, list):
+            for item in prs:
+                if (
+                    isinstance(item, dict)
+                    and "number" in item
+                    and isinstance(item.get("head"), dict)
+                    and "ref" in item["head"]
+                ):
+                    result.append((int(item["number"]), str(item["head"]["ref"])))
+        return result
 
     def list_open_pr_head_refs(self, repo: str) -> list[str]:
         """List the head branch name of every open pull request."""
@@ -211,6 +229,11 @@ class GitHubClient:
                 if isinstance(item, dict) and isinstance(item.get("head"), dict):
                     result.append(str(item["head"]["ref"]))
         return result
+
+    def comment_on_issue(self, repo: str, number: int, body: str) -> dict[str, Any]:
+        """Post a comment on an issue or pull request."""
+        endpoint = f"/repos/{repo}/issues/{number}/comments"
+        return self._request("POST", endpoint, {"body": body})
 
     def post_or_update_pr_comment(
         self, repo: str, pr_number: int, body: str
