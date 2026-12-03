@@ -1,6 +1,6 @@
 # 62: The box runs each repo's baseline, and raises one alert per not-ready repo
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
