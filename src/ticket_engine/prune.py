@@ -1,0 +1,279 @@
+"""Pure prune core: the one definition of resolved and the remote prune plan.
+
+WHY THIS EXISTS
+---------------
+ADR 0016 mandates that only a resolved ticket (done on the default branch with
+no open PR) is ever cleaned up, and that nothing is released automatically.
+This module is the single pure core shared by `engine-prune`, the cleanup
+workflow, and the box so no caller re-implements the resolved rule or acts on
+raw GitHub titles/bodies (ADR 0002, AGENTS.md section 3).
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from ticket_engine.box_status import parse_escalation_issue_title
+from ticket_engine.parser import Ticket
+
+
+@dataclass(frozen=True)
+class OpenPull:
+    """Minimal snapshot of an open pull request."""
+
+    number: int
+    head: str
+
+
+@dataclass(frozen=True)
+class EscalationIssue:
+    """Minimal snapshot of an open escalation issue."""
+
+    number: int
+    title: str
+
+
+@dataclass(frozen=True)
+class PruneWorld:
+    """Static snapshot of a repository's default-branch tickets and remote state."""
+
+    tickets: tuple[Ticket, ...]
+    claim_branches: tuple[str, ...]
+    ticket_branches: tuple[str, ...]
+    open_pulls: tuple[OpenPull, ...]
+    escalation_issues: tuple[EscalationIssue, ...]
+
+
+@dataclass(frozen=True)
+class DeleteRemoteBranch:
+    """Action to delete a remote claim or ticket branch."""
+
+    branch: str
+    ticket: str
+
+
+@dataclass(frozen=True)
+class CloseIssue:
+    """Action to close a resolved ticket's escalation issue with a fixed comment."""
+
+    number: int
+    ticket: str
+    comment: str
+
+
+@dataclass(frozen=True)
+class Kept:
+    """A remote branch or issue that is not deleted/closed, with its reason."""
+
+    target: str
+    ticket: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class PrunePlan:
+    """Pure plan of remote cleanup actions and kept items."""
+
+    actions: tuple[CloseIssue | DeleteRemoteBranch, ...]
+    kept: tuple[Kept, ...]
+
+
+def _ticket_effort(ticket: Ticket) -> str:
+    return ticket.effort or "phase-1"
+
+
+def _ticket_label(effort: str, number: int) -> str:
+    return f"{effort}/{number:02d}"
+
+
+def _ticket_branch_prefix(effort: str, number: int) -> str:
+    return f"ticket/{effort}-{number:02d}-"
+
+
+def _claim_branch_name(effort: str, number: int) -> str:
+    return f"claim/{effort}/{number:02d}"
+
+
+def is_resolved(ticket: Ticket, open_pulls: Iterable[OpenPull]) -> bool:
+    """Return True iff the ticket is done on the default branch and has no open PR."""
+    if not ticket.is_done():
+        return False
+    effort = _ticket_effort(ticket)
+    claim_name = _claim_branch_name(effort, ticket.number)
+    branch_prefix = _ticket_branch_prefix(effort, ticket.number)
+    return not any(
+        pull.head == claim_name or pull.head.startswith(branch_prefix)
+        for pull in open_pulls
+    )
+
+
+def _parse_claim_branch(branch: str) -> tuple[str, int] | None:
+    if not branch.startswith("claim/"):
+        return None
+    rest = branch[len("claim/") :]
+    parts = rest.split("/")
+    if len(parts) != 2:
+        return None
+    effort, num_str = parts
+    if not effort or not num_str.isdigit():
+        return None
+    return effort, int(num_str)
+
+
+def _match_ticket_branch(
+    branch: str, tickets: tuple[Ticket, ...]
+) -> Ticket | None:
+    for ticket in tickets:
+        prefix = _ticket_branch_prefix(_ticket_effort(ticket), ticket.number)
+        if branch.startswith(prefix):
+            return ticket
+    return None
+
+
+def plan_prune(world: PruneWorld) -> PrunePlan:
+    """Compute the remote prune plan from a static repository snapshot."""
+    tickets_by_key: dict[tuple[str, int], Ticket] = {
+        (_ticket_effort(t), t.number): t for t in world.tickets
+    }
+
+    parsed_issues: list[tuple[EscalationIssue, tuple[str, int] | None]] = []
+    escalated_keys: set[tuple[str, int]] = set()
+    for issue in world.escalation_issues:
+        parsed = parse_escalation_issue_title(issue.title)
+        if parsed is None:
+            parsed_issues.append((issue, None))
+        else:
+            effort, number, _ = parsed
+            key = (effort, number)
+            escalated_keys.add(key)
+            parsed_issues.append((issue, key))
+
+    def unresolved_reason(key: tuple[str, int], ticket: Ticket) -> str:
+        if key in escalated_keys:
+            return "escalated"
+        if ticket.is_done():
+            return "open PR"
+        return "not done"
+
+    close_actions: list[CloseIssue] = []
+    branch_actions: list[DeleteRemoteBranch] = []
+    kept_items: list[Kept] = []
+
+    for issue, key in parsed_issues:
+        if key is None:
+            kept_items.append(
+                Kept(
+                    target=f"issue #{issue.number}",
+                    ticket="",
+                    reason="unrecognised title",
+                )
+            )
+            continue
+        effort, number = key
+        label = _ticket_label(effort, number)
+        ticket = tickets_by_key.get(key)
+        if ticket is not None and is_resolved(ticket, world.open_pulls):
+            close_actions.append(
+                CloseIssue(
+                    number=issue.number,
+                    ticket=label,
+                    comment=(
+                        f"Closed by engine-prune: ticket {label} is done on the "
+                        "default branch and has no open PR."
+                    ),
+                )
+            )
+        else:
+            kept_items.append(
+                Kept(
+                    target=f"issue #{issue.number}",
+                    ticket=label,
+                    reason="escalated",
+                )
+            )
+
+    for branch in world.claim_branches:
+        parsed_claim = _parse_claim_branch(branch)
+        if parsed_claim is None:
+            kept_items.append(
+                Kept(target=branch, ticket="", reason="orphan claim")
+            )
+            continue
+        effort, number = parsed_claim
+        key = (effort, number)
+        label = _ticket_label(effort, number)
+        ticket = tickets_by_key.get(key)
+        if ticket is None:
+            kept_items.append(
+                Kept(target=branch, ticket=label, reason="orphan claim")
+            )
+        elif is_resolved(ticket, world.open_pulls):
+            branch_actions.append(
+                DeleteRemoteBranch(branch=branch, ticket=label)
+            )
+        else:
+            kept_items.append(
+                Kept(
+                    target=branch,
+                    ticket=label,
+                    reason=unresolved_reason(key, ticket),
+                )
+            )
+
+    open_heads = {pull.head for pull in world.open_pulls}
+    for branch in world.ticket_branches:
+        ticket = _match_ticket_branch(branch, world.tickets)
+        if ticket is None:
+            kept_items.append(
+                Kept(target=branch, ticket="", reason="orphan ticket branch")
+            )
+            continue
+        effort = _ticket_effort(ticket)
+        key = (effort, ticket.number)
+        label = _ticket_label(effort, ticket.number)
+        if is_resolved(ticket, world.open_pulls) and branch not in open_heads:
+            branch_actions.append(
+                DeleteRemoteBranch(branch=branch, ticket=label)
+            )
+        else:
+            kept_items.append(
+                Kept(
+                    target=branch,
+                    ticket=label,
+                    reason=unresolved_reason(key, ticket),
+                )
+            )
+
+    close_actions.sort(key=lambda a: (a.ticket, a.number))
+    branch_actions.sort(
+        key=lambda a: (a.ticket, 0 if a.branch.startswith("ticket/") else 1, a.branch)
+    )
+
+    return PrunePlan(
+        actions=tuple(close_actions) + tuple(branch_actions),
+        kept=tuple(kept_items),
+    )
+
+
+def render_prune_plan(plan: PrunePlan, *, applied: bool) -> str:
+    """Render a PrunePlan as fixed-template text (no raw titles or bodies)."""
+    header = (
+        "engine-prune applied"
+        if applied
+        else "engine-prune dry run: nothing was changed"
+    )
+    lines = [header, "Remote:"]
+    if not plan.actions and not plan.kept:
+        lines.append("  nothing to do")
+    else:
+        for action in plan.actions:
+            if isinstance(action, CloseIssue):
+                lines.append(f"  close issue #{action.number} ({action.ticket})")
+            elif isinstance(action, DeleteRemoteBranch):
+                lines.append(f"  delete branch {action.branch} ({action.ticket})")
+        for item in plan.kept:
+            if item.ticket:
+                lines.append(f"  keep {item.target} ({item.ticket}): {item.reason}")
+            else:
+                lines.append(f"  keep {item.target}: {item.reason}")
+    return "\n".join(lines) + "\n"
