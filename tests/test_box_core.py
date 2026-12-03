@@ -701,6 +701,86 @@ def test_developer_pause_blocks_claims_but_not_resume() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Ticket 61: Repo readiness
+# ---------------------------------------------------------------------------
+
+
+def test_repo_readiness_reports_the_first_failing_check() -> None:
+    from ticket_engine.box_core import RepoFacts, repo_readiness
+    from ticket_engine.box_status import NotReadyReason
+
+    # 1. clone_failed wins over all later failures
+    facts_clone = RepoFacts(
+        cloned=False,
+        token_ok=False,
+        has_engine_config=False,
+        env_ok=False,
+        baseline_passed=False,
+    )
+    assert repo_readiness(facts_clone) == NotReadyReason.clone_failed
+
+    # 2. no_token_access wins over config, env, baseline
+    facts_token = RepoFacts(
+        cloned=True,
+        token_ok=False,
+        has_engine_config=False,
+        env_ok=False,
+        baseline_passed=False,
+    )
+    assert repo_readiness(facts_token) == NotReadyReason.no_token_access
+
+    # 3. no_engine_config wins over env, baseline
+    facts_config = RepoFacts(
+        cloned=True,
+        token_ok=True,
+        has_engine_config=False,
+        env_ok=False,
+        baseline_passed=False,
+    )
+    assert repo_readiness(facts_config) == NotReadyReason.no_engine_config
+
+    # 4. env_failed wins over baseline
+    facts_env = RepoFacts(
+        cloned=True,
+        token_ok=True,
+        has_engine_config=True,
+        env_ok=False,
+        baseline_passed=False,
+    )
+    assert repo_readiness(facts_env) == NotReadyReason.env_failed
+
+    # 5. baseline_red when baseline_passed is False
+    facts_baseline = RepoFacts(
+        cloned=True,
+        token_ok=True,
+        has_engine_config=True,
+        env_ok=True,
+        baseline_passed=False,
+    )
+    assert repo_readiness(facts_baseline) == NotReadyReason.baseline_red
+
+    # 6. all ready (baseline_passed=True)
+    facts_ready_true = RepoFacts(
+        cloned=True,
+        token_ok=True,
+        has_engine_config=True,
+        env_ok=True,
+        baseline_passed=True,
+    )
+    assert repo_readiness(facts_ready_true) is None
+
+    # 7. all ready (baseline_passed=None, not checked yet)
+    facts_ready_none = RepoFacts(
+        cloned=True,
+        token_ok=True,
+        has_engine_config=True,
+        env_ok=True,
+        baseline_passed=None,
+    )
+    assert repo_readiness(facts_ready_none) is None
+
+
+# ---------------------------------------------------------------------------
 # Criterion 5: Purity
 # ---------------------------------------------------------------------------
 

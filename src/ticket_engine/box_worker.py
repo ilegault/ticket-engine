@@ -75,6 +75,11 @@ can be seen:
   commit, reinstalls, records it in `launcher_state.json` and exits 75 so the
   launcher starts the box on the new code. A `rollback.json` the launcher left
   behind is reported once as a box alert and renamed `rollback.reported.json`.
+- Ticket 61 (ADR 0010 rules 2, 4, 5; ADR 0009 rule 6): `BoxLoop._build_world`
+  checks readiness (clone, token, engine config, environment) for each repo
+  accepting new work, builds not-ready repos with `accepting_new=False`,
+  caches failed environment fingerprints in `box_readiness.json`, and publishes
+  not-ready repos with their reason code on the box status issue.
 """
 from __future__ import annotations
 
@@ -103,16 +108,19 @@ from ticket_engine.box_core import (
     EscalateFixes,
     FixCI,
     RaiseAlert,
+    RepoFacts,
     ResumeClaim,
     UpdateEngine,
     Wait,
     WriteStatus,
+    repo_readiness,
 )
 from ticket_engine.box_status import (
     AlertKind,
     BoxState,
     BoxStatus,
     LastPR,
+    NotReady,
     TicketRef,
     render_box_alert,
     render_box_status,
@@ -134,7 +142,13 @@ from ticket_engine.local_worker import (
     _load_tickets_from_path,
 )
 from ticket_engine.parser import Ticket
-from ticket_engine.repo_env import env_paths, env_vars
+from ticket_engine.repo_env import (
+    default_command_runner,
+    ensure_repo_env,
+    env_fingerprint,
+    env_paths,
+    env_vars,
+)
 from ticket_engine.repo_list import RepoListEntry, fetch_repo_list
 from ticket_engine.sonnet import SonnetDriver
 
@@ -144,6 +158,7 @@ _LEDGER_FILENAME = "box_ledger.json"
 _PAUSE_FILENAME = "box_pause.json"
 _BOX_REPOS_FILENAME = "box_repos.json"
 _FIX_ATTEMPTS_FILENAME = FIX_ATTEMPTS_FILENAME
+_READINESS_FILENAME = "box_readiness.json"
 _LEDGER_WINDOW_HOURS = 24
 _AUTH_RETRY_HOURS = 1
 _LAUNCHER_STATE_FILENAME = "launcher_state.json"
@@ -209,6 +224,7 @@ class BoxLoop:
         self._step: str = "none"
         self._last_world: BoxWorld | None = None
         self.worker.status_hook = self._on_step
+        self._not_ready: tuple[NotReady, ...] = ()
 
     # ------------------------------------------------------------------
     # Public API
@@ -337,6 +353,48 @@ class BoxLoop:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(repos), encoding="utf-8")
 
+    def _readiness_path(self) -> pathlib.Path:
+        return pathlib.Path(self.config.logs_dir) / _READINESS_FILENAME
+
+    def _read_readiness(self) -> dict[str, dict[str, str]]:
+        path = self._readiness_path()
+        if not path.is_file():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+            return {}
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning("Failed to read box readiness %s: %s", path, exc)
+            return {}
+
+    def _get_env_failed_fingerprint(self, repo: str) -> str | None:
+        data = self._read_readiness()
+        repo_data = data.get(repo)
+        if isinstance(repo_data, dict):
+            fp = repo_data.get("env_failed_fingerprint")
+            return str(fp) if fp is not None else None
+        return None
+
+    def _record_env_failed(self, repo: str, fingerprint: str) -> None:
+        data = self._read_readiness()
+        repo_data = data.setdefault(repo, {})
+        repo_data["env_failed_fingerprint"] = fingerprint
+        path = self._readiness_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def _clear_env_failed(self, repo: str) -> None:
+        data = self._read_readiness()
+        if repo in data and "env_failed_fingerprint" in data[repo]:
+            del data[repo]["env_failed_fingerprint"]
+            if not data[repo]:
+                del data[repo]
+            path = self._readiness_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data), encoding="utf-8")
+
     def _current_entries(self) -> list[LocalRepoEntry]:
         if self._repo_list_fn is None:
             return list(self.config.repos)
@@ -377,7 +435,9 @@ class BoxLoop:
     def _build_world(self) -> BoxWorld:
         now = self._now()
         repos: list[BoxRepo] = []
+        not_ready_list: list[NotReady] = []
         for entry in self._current_entries():
+            cloned = True
             if self._repo_list_fn is not None and not pathlib.Path(entry.path).is_dir():
                 rc, out = self._git_runner(
                     ["git", "clone", f"https://github.com/{entry.repo}.git", entry.path],
@@ -391,6 +451,17 @@ class BoxLoop:
                         rc,
                         out.strip(),
                     )
+                    cloned = False
+                    if entry.accepting_new:
+                        facts = RepoFacts(
+                            cloned=False,
+                            token_ok=False,
+                            has_engine_config=False,
+                            env_ok=False,
+                        )
+                        reason = repo_readiness(facts)
+                        if reason is not None:
+                            not_ready_list.append(NotReady(repo=entry.repo, reason=reason))
                     continue
                 self._record_cloned_repo(entry.repo)
 
@@ -404,6 +475,44 @@ class BoxLoop:
             tickets = self._ticket_loader(entry)
             repo_path = pathlib.Path(entry.path)
             repo_config = load_repo_config(repo_path) if repo_path.is_dir() else RepoConfig()
+
+            accepting_new = entry.accepting_new
+            if self._repo_list_fn is not None and entry.accepting_new:
+                token_ok = self.github_client.can_read_variables(entry.repo)
+                has_engine_config = (repo_path / ".ticket-engine.toml").is_file()
+                env_ok = False
+                if cloned and token_ok and has_engine_config:
+                    fp = env_fingerprint(
+                        repo_path, repo_config.python_version, repo_config.install
+                    )
+                    if self._get_env_failed_fingerprint(entry.repo) == fp:
+                        env_ok = False
+                    else:
+                        env_res = ensure_repo_env(
+                            entry.repo,
+                            repo_path,
+                            repo_config,
+                            self.config.envs_dir,
+                            default_command_runner,
+                            os.name == "nt",
+                        )
+                        if env_res.ok:
+                            env_ok = True
+                            self._clear_env_failed(entry.repo)
+                        else:
+                            env_ok = False
+                            self._record_env_failed(entry.repo, fp)
+
+                facts = RepoFacts(
+                    cloned=cloned,
+                    token_ok=token_ok,
+                    has_engine_config=has_engine_config,
+                    env_ok=env_ok,
+                )
+                reason = repo_readiness(facts)
+                if reason is not None:
+                    not_ready_list.append(NotReady(repo=entry.repo, reason=reason))
+                    accepting_new = False
 
             paused_var = self.github_client.get_repo_variable(entry.repo, "TICKET_ENGINE_PAUSED")
             paused = _is_truthy(paused_var)
@@ -419,9 +528,11 @@ class BoxLoop:
                     paused=paused,
                     claims=claims,
                     open_prs=open_prs,
-                    accepting_new=entry.accepting_new,
+                    accepting_new=accepting_new,
                 )
             )
+
+        self._not_ready = tuple(not_ready_list)
 
         developer_paused_var = self.github_client.get_repo_variable(
             self.config.engine_repo, "BOX_PAUSED"
@@ -449,6 +560,7 @@ class BoxLoop:
             engine_head=self._engine_head(),
             running_commit=self._running_commit(),
             bad_commit=str(self._read_launcher_state().get("bad_commit", "")),
+            not_ready=self._not_ready,
         )
 
     def _collect_open_prs(
@@ -739,6 +851,9 @@ class BoxLoop:
                     break
             if current is not None:
                 break
+
+        not_ready = world.not_ready if world.not_ready else getattr(self, "_not_ready", ())
+        extras["not_ready"] = not_ready
 
         if self._auth_first_failure is not None:
             return BoxStatus(checked_in_at=world.now, state=BoxState.login_expired, **extras)

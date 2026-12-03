@@ -24,8 +24,15 @@ import pytest
 
 import ticket_engine
 from ticket_engine import box_worker
-from ticket_engine.box_core import CloseAlert, RaiseAlert
-from ticket_engine.box_status import AlertKind, BoxState, parse_box_status, render_box_alert
+from ticket_engine.box_core import BoxCore, ClaimTicket, CloseAlert, RaiseAlert
+from ticket_engine.box_status import (
+    AlertKind,
+    BoxState,
+    NotReady,
+    NotReadyReason,
+    parse_box_status,
+    render_box_alert,
+)
 from ticket_engine.local_config import (
     BoxConfigError,
     LocalRepoEntry,
@@ -1424,3 +1431,237 @@ def test_rollback_record_raises_one_alert_naming_the_bad_commit(tmp_path):
     assert f"Commit: {_NEW_SHA}" in alerts[0][1]
     assert not (logs / "rollback.json").exists()
     assert (logs / "rollback.reported.json").exists()
+
+
+# ---------------------------------------------------------------------------
+# Ticket 61: Box checks each repo is ready
+# ---------------------------------------------------------------------------
+
+
+def test_repo_without_engine_config_is_not_ready_and_gets_no_claim(tmp_path: pathlib.Path) -> None:
+    projects_dir = tmp_path / "projects"
+    repo_dir = projects_dir / "repo-a"
+    repo_dir.mkdir(parents=True)
+    # No .ticket-engine.toml
+
+    gh = make_github()
+    gh.can_read_variables.return_value = True
+
+    repo_list = [RepoListEntry(repo="org/repo-a", box=True)]
+    ready_ticket = make_ticket(1, status="ready-for-agent")
+    loop = make_loop(
+        tmp_path,
+        FakeWorker(),
+        gh,
+        tickets=[ready_ticket],
+        repo_list_fn=lambda: repo_list,
+        projects_dir=str(projects_dir),
+    )
+    loop._last_status_write = _NOW
+    world = loop._build_world()
+    assert len(world.repos) == 1
+    assert world.repos[0].accepting_new is False
+    assert world.not_ready == (NotReady(repo="org/repo-a", reason=NotReadyReason.no_engine_config),)
+
+    core = BoxCore()
+    step = core.next_step(world)
+    assert not isinstance(step, ClaimTicket)
+
+
+def test_repo_the_token_cannot_reach_is_not_ready(tmp_path: pathlib.Path) -> None:
+    projects_dir = tmp_path / "projects"
+    repo_dir = projects_dir / "repo-a"
+    repo_dir.mkdir(parents=True)
+    (repo_dir / ".ticket-engine.toml").write_text("", encoding="utf-8")
+
+    gh = make_github()
+    gh.can_read_variables.return_value = False
+
+    repo_list = [RepoListEntry(repo="org/repo-a", box=True)]
+    loop = make_loop(
+        tmp_path,
+        FakeWorker(),
+        gh,
+        repo_list_fn=lambda: repo_list,
+        projects_dir=str(projects_dir),
+    )
+    world = loop._build_world()
+    assert len(world.repos) == 1
+    assert world.repos[0].accepting_new is False
+    assert world.not_ready == (NotReady(repo="org/repo-a", reason=NotReadyReason.no_token_access),)
+
+
+def test_failed_environment_makes_the_repo_not_ready(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects_dir = tmp_path / "projects"
+    repo_dir = projects_dir / "repo-a"
+    repo_dir.mkdir(parents=True)
+    (repo_dir / ".ticket-engine.toml").write_text("", encoding="utf-8")
+
+    gh = make_github()
+    gh.can_read_variables.return_value = True
+
+    from ticket_engine.repo_env import EnvPaths, EnvResult
+
+    paths = EnvPaths(
+        root=tmp_path / "envs" / "repo-a",
+        bin_dir=tmp_path / "envs" / "repo-a" / "bin",
+        python=tmp_path / "envs" / "repo-a" / "bin" / "python",
+    )
+    monkeypatch.setattr(
+        box_worker,
+        "ensure_repo_env",
+        lambda *args, **kwargs: EnvResult(ok=False, rebuilt=False, paths=paths, fingerprint="hex1"),
+    )
+
+    repo_list = [RepoListEntry(repo="org/repo-a", box=True)]
+    loop = make_loop(
+        tmp_path,
+        FakeWorker(),
+        gh,
+        repo_list_fn=lambda: repo_list,
+        projects_dir=str(projects_dir),
+    )
+    world = loop._build_world()
+    assert len(world.repos) == 1
+    assert world.repos[0].accepting_new is False
+    assert world.not_ready == (NotReady(repo="org/repo-a", reason=NotReadyReason.env_failed),)
+
+
+def test_ready_repo_is_claimed_from_as_before(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects_dir = tmp_path / "projects"
+    repo_dir = projects_dir / "repo-a"
+    repo_dir.mkdir(parents=True)
+    (repo_dir / ".ticket-engine.toml").write_text("", encoding="utf-8")
+
+    gh = make_github()
+    gh.can_read_variables.return_value = True
+
+    from ticket_engine.repo_env import EnvPaths, EnvResult
+
+    paths = EnvPaths(
+        root=tmp_path / "envs" / "repo-a",
+        bin_dir=tmp_path / "envs" / "repo-a" / "bin",
+        python=tmp_path / "envs" / "repo-a" / "bin" / "python",
+    )
+    monkeypatch.setattr(
+        box_worker,
+        "ensure_repo_env",
+        lambda *args, **kwargs: EnvResult(ok=True, rebuilt=False, paths=paths, fingerprint="hex1"),
+    )
+
+    repo_list = [RepoListEntry(repo="org/repo-a", box=True)]
+    ready_ticket = make_ticket(1, status="ready-for-agent")
+    loop = make_loop(
+        tmp_path,
+        FakeWorker(),
+        gh,
+        tickets=[ready_ticket],
+        repo_list_fn=lambda: repo_list,
+        projects_dir=str(projects_dir),
+    )
+    loop._last_status_write = _NOW
+    world = loop._build_world()
+    assert len(world.repos) == 1
+    assert world.repos[0].accepting_new is True
+    assert world.not_ready == ()
+
+    core = BoxCore()
+    step = core.next_step(world)
+    assert isinstance(step, ClaimTicket)
+    assert step.repo == "org/repo-a"
+    assert step.ticket.number == 1
+
+
+def test_env_failure_is_retried_only_when_the_fingerprint_changes(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects_dir = tmp_path / "projects"
+    repo_dir = projects_dir / "repo-a"
+    repo_dir.mkdir(parents=True)
+    (repo_dir / ".ticket-engine.toml").write_text("", encoding="utf-8")
+    req_file = repo_dir / "requirements.txt"
+    req_file.write_text("package-a==1.0.0\n", encoding="utf-8")
+
+    gh = make_github()
+    gh.can_read_variables.return_value = True
+
+    from ticket_engine.repo_env import EnvPaths, EnvResult
+
+    paths = EnvPaths(
+        root=tmp_path / "envs" / "repo-a",
+        bin_dir=tmp_path / "envs" / "repo-a" / "bin",
+        python=tmp_path / "envs" / "repo-a" / "bin" / "python",
+    )
+
+    call_count = 0
+
+    def fake_ensure_env(*args, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        return EnvResult(ok=False, rebuilt=False, paths=paths, fingerprint="fp")
+
+    monkeypatch.setattr(box_worker, "ensure_repo_env", fake_ensure_env)
+
+    repo_list = [RepoListEntry(repo="org/repo-a", box=True)]
+    loop = make_loop(
+        tmp_path,
+        FakeWorker(),
+        gh,
+        repo_list_fn=lambda: repo_list,
+        projects_dir=str(projects_dir),
+    )
+
+    # Tick 1: env check runs and fails
+    world1 = loop._build_world()
+    assert call_count == 1
+    assert world1.not_ready == (NotReady(repo="org/repo-a", reason=NotReadyReason.env_failed),)
+
+    readiness_file = pathlib.Path(loop.config.logs_dir) / "box_readiness.json"
+    assert readiness_file.is_file()
+    readiness_data = json.loads(readiness_file.read_text(encoding="utf-8"))
+    assert "org/repo-a" in readiness_data
+    assert "env_failed_fingerprint" in readiness_data["org/repo-a"]
+
+    # Tick 2: fingerprint has not changed -> ensure_repo_env is NOT called again
+    world2 = loop._build_world()
+    assert call_count == 1
+    assert world2.not_ready == (NotReady(repo="org/repo-a", reason=NotReadyReason.env_failed),)
+
+    # Edit requirements.txt to change fingerprint
+    req_file.write_text("package-a==2.0.0\n", encoding="utf-8")
+
+    # Tick 3: fingerprint changed -> ensure_repo_env is called again
+    world3 = loop._build_world()
+    assert call_count == 2
+    assert world3.not_ready == (NotReady(repo="org/repo-a", reason=NotReadyReason.env_failed),)
+
+
+def test_status_body_lists_not_ready_repos(tmp_path: pathlib.Path) -> None:
+    projects_dir = tmp_path / "projects"
+    repo_dir = projects_dir / "a"
+    repo_dir.mkdir(parents=True)
+    # No .ticket-engine.toml
+
+    gh = make_github()
+    gh.can_read_variables.return_value = True
+
+    repo_list = [RepoListEntry(repo="o/a", box=True)]
+    loop = make_loop(
+        tmp_path,
+        FakeWorker(),
+        gh,
+        repo_list_fn=lambda: repo_list,
+        projects_dir=str(projects_dir),
+    )
+    loop.tick()
+
+    gh.update_issue_body.assert_called_once()
+    _, _, body = gh.update_issue_body.call_args[0]
+    assert "Not ready: o/a (no_engine_config)" in body
+    assert str(projects_dir) not in body
+    assert "projects/a" not in body
+    assert "projects\\a" not in body
