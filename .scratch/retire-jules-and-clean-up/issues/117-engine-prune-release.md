@@ -1,6 +1,6 @@
 # 117: `engine-prune --release <effort>/<NN>` releases an unresolved ticket on purpose
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
