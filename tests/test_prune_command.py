@@ -81,6 +81,10 @@ class _FakeGitHub:
         self.calls.append(("close_issue", repo, number))
         return {"state": "closed"}
 
+    def close_pull(self, repo: str, number: int) -> dict[str, Any]:
+        self.calls.append(("close_pull", repo, number))
+        return {"state": "closed"}
+
     def delete_branch(self, repo: str, branch: str) -> bool:
         self.calls.append(("delete_branch", repo, branch))
         self._delete_count += 1
@@ -345,3 +349,50 @@ def test_remote_only_never_runs_a_local_git_change(tmp_path, capsys):
     assert rc == 0
     assert ("delete_branch", "owner/repo", "claim/e/01") in gh.calls
     assert not any("worktree" in c or c[:3] == ["git", "branch", "-D"] for c in recorded_calls)
+
+
+def test_release_flag_is_validated_and_dry_run_by_default(tmp_path, capsys):
+    rc_bad = main([str(tmp_path), "--release", "61"], github_client=_FakeGitHub())
+    err_bad = capsys.readouterr().err
+    assert rc_bad == 2
+    assert "--release takes <effort>/<NN>, e.g. add-repo/61" in err_bad
+
+    rel_path = ".scratch/add-repo/issues/61-box-checks.md"
+    git = _make_git_runner(
+        tree_files=[rel_path],
+        file_contents={rel_path: _ready_ticket_md(61, "Box checks")},
+    )
+    gh_dry = _FakeGitHub(
+        claim_branches=["claim/add-repo/61"],
+        ticket_branches=["ticket/add-repo-61-box-checks"],
+        open_pulls=[(44, "ticket/add-repo-61-box-checks")],
+        escalation_issues=[{"number": 10, "title": "Escalation: add-repo-61 box-checks"}],
+    )
+    rc_dry = main([str(tmp_path), "--release", "add-repo/61"], github_client=gh_dry, git_runner=git)
+    out_dry = capsys.readouterr().out
+    assert rc_dry == 0
+    assert gh_dry.calls == []
+    assert "close PR #44 (add-repo/61)" in out_dry
+
+    gh_apply = _FakeGitHub(
+        claim_branches=["claim/add-repo/61"],
+        ticket_branches=["ticket/add-repo-61-box-checks"],
+        open_pulls=[(44, "ticket/add-repo-61-box-checks")],
+        escalation_issues=[{"number": 10, "title": "Escalation: add-repo-61 box-checks"}],
+    )
+    rc_apply = main(
+        [str(tmp_path), "--release", "add-repo/61", "--apply"],
+        github_client=gh_apply,
+        git_runner=git,
+    )
+    assert rc_apply == 0
+    expected_comment = (
+        "Released by the developer with engine-prune --release: "
+        "the claim and ticket branch were deleted so the ticket can be claimed again."
+    )
+    comment_idx = gh_apply.calls.index(("comment_on_issue", "owner/repo", 44, expected_comment))
+    close_pr_idx = gh_apply.calls.index(("close_pull", "owner/repo", 44))
+    delete_head_idx = gh_apply.calls.index(
+        ("delete_branch", "owner/repo", "ticket/add-repo-61-box-checks")
+    )
+    assert comment_idx < close_pr_idx < delete_head_idx

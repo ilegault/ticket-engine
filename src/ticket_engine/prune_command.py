@@ -28,6 +28,7 @@ from ticket_engine.local_worker import GitRunner, _default_git_runner
 from ticket_engine.parser import Ticket, TicketParser
 from ticket_engine.prune import (
     CloseIssue,
+    ClosePull,
     DeleteLocalBranch,
     DeleteRemoteBranch,
     EscalationIssue,
@@ -40,6 +41,7 @@ from ticket_engine.prune import (
     RemoveWorktree,
     Worktree,
     plan_prune,
+    plan_release,
     render_prune_plan,
 )
 
@@ -52,6 +54,8 @@ _MISSING_TOKEN_MSG = (
 _REMOTE_RE = re.compile(
     r"^(?:https?://[^/]+/|ssh://[^/]+/|git@[^:]+:)([^/]+/[^/]+?)(?:\.git)?/?$"
 )
+_RELEASE_RE = re.compile(r"^[\w.-]+/\d+$")
+_INVALID_RELEASE_MSG = "--release takes <effort>/<NN>, e.g. add-repo/61"
 
 
 def _default_token_fn() -> str:
@@ -249,6 +253,8 @@ def _read_local_branches(
 
 
 def _action_label(action: PruneAction) -> str:
+    if isinstance(action, ClosePull):
+        return f"close PR #{action.number}"
     if isinstance(action, CloseIssue):
         return f"close issue #{action.number}"
     if isinstance(action, DeleteRemoteBranch):
@@ -277,7 +283,10 @@ def apply_plan(
     for action in plan.actions:
         label = _action_label(action)
         try:
-            if isinstance(action, CloseIssue):
+            if isinstance(action, ClosePull):
+                github.comment_on_issue(repo, action.number, action.comment)
+                github.close_pull(repo, action.number)
+            elif isinstance(action, CloseIssue):
                 github.comment_on_issue(repo, action.number, action.comment)
                 github.close_issue(repo, action.number)
             elif isinstance(action, DeleteRemoteBranch):
@@ -332,7 +341,20 @@ def main(
         default=None,
         help="GitHub token (defaults to GITHUB_TOKEN, PIPELINE_TOKEN, or gh auth token)",
     )
+    parser.add_argument(
+        "--release",
+        default=None,
+        help="Release one unresolved ticket (<effort>/<NN>) so it can be claimed again",
+    )
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
+
+    release_target: tuple[str, int] | None = None
+    if args.release is not None:
+        if not _RELEASE_RE.match(args.release):
+            print(_INVALID_RELEASE_MSG, file=sys.stderr)
+            return 2
+        effort_part, num_part = args.release.split("/", 1)
+        release_target = (effort_part, int(num_part))
 
     if github_client is not None:
         client = github_client
@@ -379,7 +401,11 @@ def main(
         worktrees=worktrees,
         local_branches=local_branches,
     )
-    plan = plan_prune(world)
+    plan = (
+        plan_release(world, release_target[0], release_target[1])
+        if release_target is not None
+        else plan_prune(world)
+    )
     print(render_prune_plan(plan, applied=args.apply), end="")
 
     if not args.apply:

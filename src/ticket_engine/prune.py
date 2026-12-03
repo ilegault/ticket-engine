@@ -83,6 +83,15 @@ class CloseIssue:
 
 
 @dataclass(frozen=True)
+class ClosePull:
+    """Action to close an open pull request of a released ticket with a comment."""
+
+    number: int
+    ticket: str
+    comment: str
+
+
+@dataclass(frozen=True)
 class RemoveWorktree:
     """Action to remove a clean, pushed worktree of a resolved ticket."""
 
@@ -115,11 +124,18 @@ class Kept:
 
 
 PruneAction = (
-    CloseIssue
+    ClosePull
+    | CloseIssue
     | DeleteRemoteBranch
     | RemoveWorktree
     | DeleteLocalBranch
     | ForgetMissingWorktrees
+)
+
+
+_RELEASE_COMMENT = (
+    "Released by the developer with engine-prune --release: "
+    "the claim and ticket branch were deleted so the ticket can be claimed again."
 )
 
 
@@ -422,6 +438,119 @@ def plan_prune(world: PruneWorld) -> PrunePlan:
     )
 
 
+def plan_release(world: PruneWorld, effort: str, number: int) -> PrunePlan:
+    """Compute a deliberate release plan for one unresolved or orphan ticket."""
+    label = _ticket_label(effort, number)
+    tickets_by_key: dict[tuple[str, int], Ticket] = {
+        (_ticket_effort(t), t.number): t for t in world.tickets
+    }
+    ticket = tickets_by_key.get((effort, number))
+    if ticket is not None and is_resolved(ticket, world.open_pulls):
+        return PrunePlan(
+            actions=(),
+            kept=(
+                Kept(
+                    target=label,
+                    ticket="",
+                    reason="already resolved; run engine-prune",
+                ),
+            ),
+        )
+
+    claim_name = _claim_branch_name(effort, number)
+    branch_prefix = _ticket_branch_prefix(effort, number)
+
+    close_pull_actions = sorted(
+        (
+            ClosePull(number=pull.number, ticket=label, comment=_RELEASE_COMMENT)
+            for pull in world.open_pulls
+            if pull.head == claim_name or pull.head.startswith(branch_prefix)
+        ),
+        key=lambda a: a.number,
+    )
+
+    close_issue_actions: list[CloseIssue] = []
+    for issue in world.escalation_issues:
+        parsed = parse_escalation_issue_title(issue.title)
+        if parsed is not None and (parsed[0], parsed[1]) == (effort, number):
+            close_issue_actions.append(
+                CloseIssue(number=issue.number, ticket=label, comment=_RELEASE_COMMENT)
+            )
+    close_issue_actions.sort(key=lambda a: a.number)
+
+    branch_actions: list[DeleteRemoteBranch] = [
+        DeleteRemoteBranch(branch=branch, ticket=label)
+        for branch in sorted(world.ticket_branches)
+        if branch.startswith(branch_prefix)
+    ]
+    if claim_name in world.claim_branches:
+        branch_actions.append(DeleteRemoteBranch(branch=claim_name, ticket=label))
+
+    kept_items: list[Kept] = []
+    kept_worktree_branches: set[str] = set()
+    remove_worktree_actions: list[RemoveWorktree] = []
+    delete_local_branch_actions: list[DeleteLocalBranch] = []
+
+    for wt in world.worktrees:
+        if wt.missing or not wt.branch.startswith(branch_prefix):
+            continue
+        if not wt.clean:
+            kept_items.append(
+                Kept(
+                    target=wt.path,
+                    ticket=label,
+                    reason="uncommitted changes",
+                    scope="local",
+                )
+            )
+            kept_worktree_branches.add(wt.branch)
+        elif not wt.pushed:
+            kept_items.append(
+                Kept(
+                    target=wt.path,
+                    ticket=label,
+                    reason="unpushed commits",
+                    scope="local",
+                )
+            )
+            kept_worktree_branches.add(wt.branch)
+        else:
+            remove_worktree_actions.append(
+                RemoveWorktree(path=wt.path, branch=wt.branch, ticket=label)
+            )
+
+    for lb in world.local_branches:
+        if not lb.name.startswith(branch_prefix) or lb.name in kept_worktree_branches:
+            continue
+        if lb.pushed:
+            delete_local_branch_actions.append(
+                DeleteLocalBranch(name=lb.name, ticket=label)
+            )
+        else:
+            kept_items.append(
+                Kept(
+                    target=lb.name,
+                    ticket=label,
+                    reason="unpushed commits",
+                    scope="local",
+                )
+            )
+
+    remove_worktree_actions.sort(key=lambda a: a.path)
+    delete_local_branch_actions.sort(key=lambda a: a.name)
+
+    return PrunePlan(
+        actions=(
+            tuple(close_pull_actions)
+            + tuple(close_issue_actions)
+            + tuple(branch_actions)
+            + tuple(remove_worktree_actions)
+            + tuple(delete_local_branch_actions)
+        ),
+        kept=tuple(kept_items),
+    )
+
+
 def _format_kept_line(item: Kept) -> str:
     if item.ticket:
         return f"  keep {item.target} ({item.ticket}): {item.reason}"
@@ -436,7 +565,9 @@ def render_prune_plan(plan: PrunePlan, *, applied: bool) -> str:
         else "engine-prune dry run: nothing was changed"
     )
     remote_actions = [
-        a for a in plan.actions if isinstance(a, (CloseIssue, DeleteRemoteBranch))
+        a
+        for a in plan.actions
+        if isinstance(a, (ClosePull, CloseIssue, DeleteRemoteBranch))
     ]
     local_actions = [
         a
@@ -451,7 +582,9 @@ def render_prune_plan(plan: PrunePlan, *, applied: bool) -> str:
         lines.append("  nothing to do")
     else:
         for action in remote_actions:
-            if isinstance(action, CloseIssue):
+            if isinstance(action, ClosePull):
+                lines.append(f"  close PR #{action.number} ({action.ticket})")
+            elif isinstance(action, CloseIssue):
                 lines.append(f"  close issue #{action.number} ({action.ticket})")
             elif isinstance(action, DeleteRemoteBranch):
                 lines.append(f"  delete branch {action.branch} ({action.ticket})")
