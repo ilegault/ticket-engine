@@ -14,7 +14,6 @@ import logging
 
 import pytest
 
-from ticket_engine.dispatch import Handoff
 from ticket_engine.prompt import (
     _UNATTENDED_RULE,
     assemble_fix_prompt,
@@ -111,14 +110,11 @@ def test_ticket_skill_shell_neutrality_and_no_hard_gh_dependency():
 def test_ticket_skill_jules_section_and_escalation_format():
     skill = load_ticket_skill()
 
-    # Clearly marked "If you are a Jules worker" section
-    assert "If you are a Jules worker" in skill or "Jules worker" in skill
-
-    # Jules specifics: do not push, do not open or edit PRs, CI is watched, respond to red CI by fixing
-    assert "do not push" in skill.lower() or "never push" in skill.lower()
-    assert "do not open" in skill.lower() or "never open" in skill.lower() or "do not create" in skill.lower()
-    assert "watched" in skill.lower()
-    assert "red" in skill.lower() and "fix" in skill.lower()
+    # No Jules section; escalation format lives in the landing/escalating section
+    assert "jules" not in skill.lower()
+    assert "### Escalating" in skill
+    assert "Status:" in skill and "blocked" in skill
+    assert "## Comments" in skill
 
     # Escalation brief format
     assert "Escalation" in skill
@@ -160,7 +156,7 @@ def test_assembled_prompt_sample_ticket():
     assert "AGENTS.md" in prompt
     assert "CONTEXT.md" in prompt
     assert "docs/adr" in prompt
-    assert "If you are a Jules worker" in prompt
+    assert "jules" not in prompt.lower()
     assert "Escalation" in prompt
 
 
@@ -198,9 +194,11 @@ def test_prompt_makes_updating_the_ticket_file_the_required_last_step():
 
 def test_bundled_skill_tells_jules_workers_to_update_the_ticket():
     skill = load_ticket_skill()
-    jules_section = skill[skill.index("## 6. If you are a Jules worker"):skill.index("## 6b.")]
-    assert "Status: done" in jules_section
-    assert "- [x]" in jules_section
+    assert "If you are a Jules worker" not in skill
+    landing_section = skill[skill.index("### Landing the ticket"):]
+    assert "Status: done" in landing_section
+    assert "- [x]" in landing_section
+    assert "## Comments" in landing_section
 
 
 def test_assemble_prompt_tells_workers_to_keep_claimed_by_line():
@@ -211,41 +209,60 @@ def test_assemble_prompt_tells_workers_to_keep_claimed_by_line():
 # --- Handoff (ticket 25 / ADR 0006 rule 6) ---------------------------------
 
 
+_EXPECTED_BASELINE_PROMPT = (
+    "You are implementing a ticket for the repository 'owner/repo'.\n"
+    "Ticket file: .scratch/box-primary-worker/issues/25-handoff-to-jules.md\n\n"
+    "## ORIENTATION ORDER (READ FIRST BEFORE TOUCHING CODE)\n"
+    "Read, in this order:\n"
+    "1. AGENTS.md — the whole file: invariants, layering, conventions, and active plan.\n"
+    "2. The ticket file at '.scratch/box-primary-worker/issues/25-handoff-to-jules.md'. "
+    "Its 'Blocked by:' line and acceptance criteria are the contract.\n"
+    "3. Every ADR referenced by the ticket in 'docs/adr/'. ADRs are binding, not background.\n"
+    "4. CONTEXT.md — the domain glossary. Use its words exactly.\n"
+    "5. The module docstring of every file you are about to edit. Docstrings explain why.\n\n"
+    "## UNATTENDED RUN — NO HUMAN IS WATCHING\n"
+    "This session runs unattended. No human reads it or will reply to it. "
+    "Do not ask for confirmation, approval, or feedback on your plan "
+    '(for example "Does this plan look correct?"). Make the decision yourself from the '
+    "ticket, its ADRs, and AGENTS.md, then proceed. If a question truly blocks you "
+    "(the ticket is ambiguous in a way that changes the result, or it needs bench work "
+    "or a human judgement call), do not wait for an answer: set the ticket's `Status:` "
+    "to `blocked`, write the escalation brief described below under `## Comments`, "
+    "and finish the session.\n\n"
+    "## FINAL STEP — MARK THE TICKET DONE IN THIS PR\n"
+    "Before you finish, update the ticket file "
+    "'.scratch/box-primary-worker/issues/25-handoff-to-jules.md' in this same PR. "
+    "This is required, not optional:\n"
+    "1. Set its status line to `Status: done`.\n"
+    "2. Tick every acceptance criterion you implemented and verified: `- [ ]` becomes `- [x]`. "
+    "Tick only what a test or check you ran actually covers; if a criterion is not met, "
+    "the ticket is not done, so escalate instead of ticking it.\n"
+    "3. Under `## Comments`, replace any progress note with a dated summary: what was "
+    "built and which tests cover which criterion.\n"
+    "Keep the ticket's Claimed-by: line exactly as it is.\n"
+    "The integrity gate fails any PR that does not change its ticket file this way, "
+    "and the PR cannot merge until it does.\n\n"
+    "## TICKET IMPLEMENTATION SKILL AND RULES\n"
+    "# A repo-local skill"
+)
+
+
 def test_assemble_prompt_without_handoff_is_byte_identical_to_no_handoff_arg():
     skill_text = "# A repo-local skill"
     repo = "owner/repo"
     ticket_path = ".scratch/box-primary-worker/issues/25-handoff-to-jules.md"
 
-    with_default = assemble_prompt(skill_text, repo, ticket_path)
-    with_explicit_none = assemble_prompt(skill_text, repo, ticket_path, handoff=None)
+    prompt = assemble_prompt(skill_text, repo, ticket_path)
 
-    assert with_default == with_explicit_none
-    assert "HANDOFF" not in with_default
+    assert prompt == _EXPECTED_BASELINE_PROMPT
+    assert "HANDOFF" not in prompt
 
 
 def test_assemble_prompt_with_handoff_adds_section_before_final_step():
-    handoff = Handoff(
-        branch="ticket/box-primary-worker-25-handoff-to-jules",
-        note="Progress (2026-09-26 12:00): criteria 1-2 done, tests green.\nNext: criterion 3.",
-    )
-    prompt = assemble_prompt(
-        "# A repo-local skill", "owner/repo", ".scratch/effort/issues/25-slug.md", handoff=handoff
-    )
-
-    assert "## HANDOFF — CONTINUE FROM A CHECKPOINT" in prompt
-    assert prompt.index("## HANDOFF") < prompt.index("## FINAL STEP")
-
-    handoff_section = prompt[prompt.index("## HANDOFF"):prompt.index("## FINAL STEP")]
-    assert f"A previous worker pushed a checkpoint to branch {handoff.branch}." in handoff_section
-    assert (
-        f"Run: git fetch origin {handoff.branch} && git merge --no-edit FETCH_HEAD"
-        in handoff_section
-    )
-    assert (
-        "If that fails, start the ticket fresh from the default branch and say so under ## Comments."
-        in handoff_section
-    )
-    assert handoff.note in handoff_section
+    with pytest.raises(TypeError):
+        assemble_prompt("# A repo-local skill", "owner/repo", ".scratch/effort/issues/25-slug.md", handoff=None)
+    with pytest.raises(TypeError):
+        assemble_prompt("# A repo-local skill", "owner/repo", ".scratch/effort/issues/25-slug.md", None)
 
 
 def test_existing_prompt_tests_pass_unchanged_with_no_handoff_argument():
@@ -280,17 +297,22 @@ def test_local_worker_re_exports_extract_progress_note():
     assert local_worker._extract_progress_note is extract_progress_note
 
 
-# --- Ticket 82: Jules CI output promise and PR escalation docstring ---------
+# --- Ticket 109: no Jules mentions in skill or prompt ------------------------
 
 
-def test_skill_does_not_promise_jules_the_ci_output():
+def test_bundled_skill_never_mentions_jules():
     skill = load_ticket_skill()
-    assert "you will receive the failing" not in skill
+    assert "jules" not in skill.lower()
+    assert "escalat" in skill
+    assert "## Comments" in skill
 
 
-def test_skill_tells_jules_to_run_every_gate_command_itself():
+def test_assembled_prompt_never_mentions_jules():
     skill = load_ticket_skill()
-    assert "The engine does not yet send you CI results" in skill
+    prompt = assemble_prompt(
+        skill, "owner/repo", ".scratch/effort/issues/01-sample.md"
+    )
+    assert "jules" not in prompt.lower()
 
 
 # ---------------------------------------------------------------------------

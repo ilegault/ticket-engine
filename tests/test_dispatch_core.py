@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import datetime
 
+import pytest
+
 from ticket_engine.box_status import BoxState, BoxStatus, NotReady, NotReadyReason
 from ticket_engine.dispatch import (
     DispatchCore,
     StartTicketAction,
     WorldSnapshot,
     classify_box,
+    insert_claimed_by,
 )
 from ticket_engine.parser import ParseFinding, Ticket, TicketParser
 
@@ -293,5 +296,19 @@ def test_auto_reply_text_stays_for_the_box():
     assert not hasattr(dispatch, "evaluate_waiting_sessions")
     assert not hasattr(dispatch, "release_done_claims")
     assert not hasattr(dispatch, "count_repo_starts")
+
+
+def test_insert_claimed_by_requires_box():
+    text = "# 01: Sample\n\n**Status:** ready-for-agent\n\n**Blocked by:** None\n"
+    updated = insert_claimed_by(text, "box")
+    assert updated == (
+        "# 01: Sample\n\n**Status:** ready-for-agent\n\n**Claimed-by:** box\n\n**Blocked by:** None\n"
+    )
+
+    with pytest.raises(ValueError):
+        insert_claimed_by(text, "jules")
+
+    with pytest.raises(TypeError):
+        insert_claimed_by(text)
 
 

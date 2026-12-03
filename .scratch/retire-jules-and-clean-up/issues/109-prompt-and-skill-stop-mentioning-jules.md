@@ -1,6 +1,6 @@
 # 109: The worker prompt and skill stop mentioning Jules, and a claim always names its worker
 
-**Status:** in-progress
+**Status:** done
 
 **Runner:** any
 
@@ -48,11 +48,11 @@ The skill and prompt are real in the tests; nothing is faked.
 
 ## Acceptance criteria
 
-- [ ] Test `test_bundled_skill_never_mentions_jules` in `tests/test_prompt.py`: `load_ticket_skill()` contains no `Jules` (any case) and still contains `escalat` and `## Comments`.
-- [ ] Test `test_assembled_prompt_never_mentions_jules` in `tests/test_prompt.py`: `assemble_prompt(...)` for a sample ticket contains no `Jules` (any case).
-- [ ] Test `test_insert_claimed_by_requires_box` in `tests/test_dispatch_core.py`: `insert_claimed_by(text, "box")` writes `**Claimed-by:** box` under `Status:` as today; `insert_claimed_by(text, "jules")` raises `ValueError`; calling it without a worker raises `TypeError`.
-- [ ] Test `test_parser_still_reads_an_old_jules_claim_without_a_finding` in `tests/test_parser.py`: a done ticket with `Claimed-by: jules` parses with `claimed_by == "jules"`, no findings, and `is_done()` true.
-- [ ] Existing tests still pass. (no test: CI's full suite)
+- [x] Test `test_bundled_skill_never_mentions_jules` in `tests/test_prompt.py`: `load_ticket_skill()` contains no `Jules` (any case) and still contains `escalat` and `## Comments`.
+- [x] Test `test_assembled_prompt_never_mentions_jules` in `tests/test_prompt.py`: `assemble_prompt(...)` for a sample ticket contains no `Jules` (any case).
+- [x] Test `test_insert_claimed_by_requires_box` in `tests/test_dispatch_core.py`: `insert_claimed_by(text, "box")` writes `**Claimed-by:** box` under `Status:` as today; `insert_claimed_by(text, "jules")` raises `ValueError`; calling it without a worker raises `TypeError`.
+- [x] Test `test_parser_still_reads_an_old_jules_claim_without_a_finding` in `tests/test_parser.py`: a done ticket with `Claimed-by: jules` parses with `claimed_by == "jules"`, no findings, and `is_done()` true.
+- [x] Existing tests still pass. (no test: CI's full suite)
 
 ## Out of scope
 
@@ -69,3 +69,10 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+Summary (2026-12-03):
+- Removed Jules section and remaining Jules wording from `src/ticket_engine/resources/ticket_skill.md`, renumbered section 6b to section 6, and kept the escalation brief format under `### Escalating`.
+- Removed `Handoff` from `src/ticket_engine/dispatch.py` and `src/ticket_engine/prompt.py`, removed the `handoff` parameter from `assemble_prompt`, and updated docstrings in `prompt.py` so Jules is no longer mentioned.
+- Updated `insert_claimed_by` in `src/ticket_engine/dispatch.py` to require `worker` with no default and raise `ValueError` for any value other than `"box"`.
+- Added named tests (`test_bundled_skill_never_mentions_jules`, `test_assembled_prompt_never_mentions_jules`, `test_insert_claimed_by_requires_box`, `test_parser_still_reads_an_old_jules_claim_without_a_finding`), deleted only the two `Deletes tests:`-listed tests, and rewrote the superseded tests in place in `tests/test_prompt.py` and `tests/test_local_worker.py`.
+- Local gate (`ruff check .`, `check_tests_first.py`, `pytest -q tests/test_prompt.py tests/test_dispatch_core.py tests/test_parser.py tests/test_local_worker.py::test_skill_6b_no_push_the_work_no_continue`): 58 passed.

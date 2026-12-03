@@ -878,19 +878,19 @@ def test_force_never_passed_to_worktree_remove():
 # ---------------------------------------------------------------------------
 
 def test_skill_6b_no_push_the_work_no_continue():
-    """Ticket skill §6b contains no 'push the work' and no '--continue'."""
+    """Ticket skill §6 (local agy worker) contains no 'push the work' and no '--continue'."""
     import re as _re
 
     from ticket_engine.prompt import load_ticket_skill
     skill = load_ticket_skill()
 
-    # Extract §6b text (from "## 6b." heading to the next "---" separator or heading).
+    # Extract §6 local worker text (from "## 6." heading to the next "---" separator or heading).
     match = _re.search(
-        r"^## 6b\..*?(?=\n---|\n## |\Z)",
+        r"^## 6\. If you are a local \(agy\) worker.*?(?=\n---|\n## |\Z)",
         skill,
         _re.MULTILINE | _re.DOTALL,
     )
-    assert match, "§6b section must exist in ticket_skill.md"
+    assert match, "§6 local (agy) worker section must exist in ticket_skill.md"
     section_6b = match.group(0)
 
     assert "push the work" not in section_6b, \

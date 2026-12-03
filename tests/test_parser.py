@@ -202,3 +202,17 @@ def test_lint_ignores_claimed_by_box():
     assert ticket.claimed_by == "box"
     assert lint_ticket(ticket) == []
 
+
+def test_parser_still_reads_an_old_jules_claim_without_a_finding():
+    content = (
+        "# 01: Old Ticket\n"
+        "**Status:** done\n"
+        "**Claimed-by:** jules\n"
+        "**Blocked by:** None\n"
+    )
+    parser = TicketParser()
+    ticket = parser.parse_text(content, filename="01-old-ticket.md")
+    assert ticket.claimed_by == "jules"
+    assert ticket.findings == []
+    assert ticket.is_done() is True
+

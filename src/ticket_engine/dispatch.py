@@ -93,14 +93,6 @@ class MergedPR:
 
 
 @dataclass(frozen=True)
-class Handoff:
-    """A checkpoint a released box ticket left behind, for Jules to continue (ADR 0006 rule 6)."""
-
-    branch: str
-    note: str
-
-
-@dataclass(frozen=True)
 class StartTicketAction:
     ticket: Ticket
     runner: str = "any"
@@ -332,8 +324,10 @@ def apply_escalation_to_ticket_text(ticket_text: str, brief: str) -> str:
     return updated
 
 
-def insert_claimed_by(ticket_text: str, worker: str = "jules") -> str:
-    """Insert or update a Claimed-by line directly under Status (ADR 0006 rule 4)."""
+def insert_claimed_by(ticket_text: str, worker: str) -> str:
+    """Insert or update a Claimed-by line directly under Status (ADR 0006 rule 4, ADR 0015 rule 4)."""
+    if worker != "box":
+        raise ValueError(f"Unsupported worker {worker!r}; only 'box' is supported.")
     if re.search(r"^(?:\*\*)?Claimed-by:", ticket_text, re.MULTILINE | re.IGNORECASE):
         return re.sub(
             r"^((\*\*?)?Claimed-by:(\*\*?)\s*)[^\r\n]+",
