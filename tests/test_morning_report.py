@@ -85,13 +85,9 @@ def _open_pr(number: int, ticket_number: int, labels: tuple[str, ...] = ()) -> O
 
 def _data(
     snapshots: list[WorldSnapshot],
-    jules_sessions_24h: int = 0,
-    jules_limit: int = 100,
 ) -> MorningReportData:
     return MorningReportData(
         repo_snapshots=snapshots,
-        jules_sessions_24h=jules_sessions_24h,
-        jules_limit=jules_limit,
         now=_NOW,
     )
 
@@ -276,22 +272,15 @@ def test_render_morning_report_no_findings_is_clean():
 
 
 # ---------------------------------------------------------------------------
-# AC 7: Jules quota standing
+# Ticket 110: no Jules quota line
 # ---------------------------------------------------------------------------
 
 
-def test_render_morning_report_shows_jules_quota():
-    snapshot = WorldSnapshot(repo_name="owner/slackbot")
-    report = render_morning_report(_data([snapshot], jules_sessions_24h=45, jules_limit=100))
-    assert "45" in report
-    assert "100" in report
-
-
-def test_render_morning_report_quota_shows_remaining():
-    snapshot = WorldSnapshot(repo_name="owner/slackbot")
-    report = render_morning_report(_data([snapshot], jules_sessions_24h=80, jules_limit=100))
-    # 20 remaining
-    assert "20" in report
+def test_morning_report_has_no_jules_line():
+    snapshot = WorldSnapshot(repo_name="owner/quiet-repo")
+    report = render_morning_report(_data([snapshot]))
+    assert "jules" not in report.lower()
+    assert "quota" not in report.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -334,8 +323,6 @@ def test_render_morning_report_contains_date_in_header():
     report = render_morning_report(
         MorningReportData(
             repo_snapshots=[snapshot],
-            jules_sessions_24h=0,
-            jules_limit=100,
             now=datetime.datetime(2026, 9, 22, 12, 0, 0, tzinfo=datetime.UTC),
         )
     )
@@ -533,7 +520,12 @@ def _load_runner():
     return module
 
 
-def _run_main(monkeypatch, box_issues) -> tuple[list[str], list[str]]:
+def _run_main(
+    monkeypatch,
+    box_issues,
+    *,
+    jules_api_key: str | None = None,
+) -> tuple[list[str], list[str]]:
     """Run the script's main with GitHub faked; return (updated bodies, requested paths)."""
     runner = _load_runner()
     requested: list[str] = []
@@ -556,7 +548,10 @@ def _run_main(monkeypatch, box_issues) -> tuple[list[str], list[str]]:
 
     monkeypatch.setenv("PIPELINE_TOKEN", "fake-token")
     monkeypatch.setenv("ENGINE_REPO", "owner/engine")
-    monkeypatch.delenv("JULES_API_KEY", raising=False)
+    if jules_api_key is None:
+        monkeypatch.delenv("JULES_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("JULES_API_KEY", jules_api_key)
     monkeypatch.setattr(runner, "_gh_request", fake_gh_request)
     monkeypatch.setattr(runner, "_update_issue", fake_update_issue)
 
@@ -607,3 +602,10 @@ def test_morning_report_times_are_central():
     assert report.splitlines()[0] == "## Morning Report — 2026-09-26 7:00 AM CDT"
     assert _box_lines(report) == ["**Box:** available — last check-in 2026-09-25 10:12 PM CDT"]
     assert "UTC" not in report
+
+
+def test_morning_report_script_never_reads_a_jules_key(monkeypatch):
+    updated, _ = _run_main(monkeypatch, [], jules_api_key="fake-jules-key")
+    assert len(updated) == 1
+    assert "jules" not in updated[0].lower()
+    assert "jules" not in _SCRIPT.read_text(encoding="utf-8").lower()
