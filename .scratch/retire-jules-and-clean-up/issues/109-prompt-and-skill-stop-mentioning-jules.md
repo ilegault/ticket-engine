@@ -1,6 +1,6 @@
 # 109: The worker prompt and skill stop mentioning Jules, and a claim always names its worker
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
