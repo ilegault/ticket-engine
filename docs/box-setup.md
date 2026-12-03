@@ -94,6 +94,7 @@ envs_dir = "C:/Users/agent/envs"
 sonnet_enabled = false
 sonnet_timeout_seconds = 7200
 git_timeout_seconds = 300
+baseline_timeout_minutes = 30
 
 [agy]
 print_timeout = "2h"

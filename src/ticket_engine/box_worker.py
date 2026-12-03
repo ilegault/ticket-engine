@@ -80,6 +80,11 @@ can be seen:
   accepting new work, builds not-ready repos with `accepting_new=False`,
   caches failed environment fingerprints in `box_readiness.json`, and publishes
   not-ready repos with their reason code on the box status issue.
+- Ticket 62 (ADR 0010 rules 4 and 5; ADR 0007 rules 4 and 5): `BoxLoop._build_world`
+  runs the repo's `gate_commands` (the baseline) on `HEAD` inside its repo
+  environment when `(HEAD, env fingerprint)` changes, caching the result in
+  `box_readiness.json`, and `_write_status` manages one `engine:box-alert`
+  issue per not-ready repo, closing it when the repo becomes ready.
 """
 from __future__ import annotations
 
@@ -121,12 +126,15 @@ from ticket_engine.box_status import (
     BoxStatus,
     LastPR,
     NotReady,
+    NotReadyReason,
     TicketRef,
     render_box_alert,
     render_box_status,
+    render_repo_not_ready_alert,
 )
 from ticket_engine.config import RepoConfig, load_repo_config
 from ticket_engine.display_time import format_display
+from ticket_engine.gate import format_gate_report, run_gate
 from ticket_engine.github import GitHubClient
 from ticket_engine.local_config import (
     BoxConfigError,
@@ -151,6 +159,8 @@ from ticket_engine.repo_env import (
 )
 from ticket_engine.repo_list import RepoListEntry, fetch_repo_list
 from ticket_engine.sonnet import SonnetDriver
+
+_real_default_command_runner = default_command_runner
 
 logger = logging.getLogger(__name__)
 
@@ -225,6 +235,7 @@ class BoxLoop:
         self._last_world: BoxWorld | None = None
         self.worker.status_hook = self._on_step
         self._not_ready: tuple[NotReady, ...] = ()
+        self._not_ready_since: dict[str, datetime.datetime] = {}
 
     # ------------------------------------------------------------------
     # Public API
@@ -356,7 +367,7 @@ class BoxLoop:
     def _readiness_path(self) -> pathlib.Path:
         return pathlib.Path(self.config.logs_dir) / _READINESS_FILENAME
 
-    def _read_readiness(self) -> dict[str, dict[str, str]]:
+    def _read_readiness(self) -> dict[str, dict[str, object]]:
         path = self._readiness_path()
         if not path.is_file():
             return {}
@@ -368,6 +379,79 @@ class BoxLoop:
         except (OSError, json.JSONDecodeError) as exc:
             logger.warning("Failed to read box readiness %s: %s", path, exc)
             return {}
+
+    def _get_baseline(self, repo: str) -> dict[str, object] | None:
+        data = self._read_readiness()
+        repo_data = data.get(repo)
+        if isinstance(repo_data, dict):
+            baseline = repo_data.get("baseline")
+            if isinstance(baseline, dict):
+                return baseline
+        return None
+
+    def _record_baseline(
+        self, repo: str, sha: str, fingerprint: str, passed: bool
+    ) -> None:
+        data = self._read_readiness()
+        repo_data = data.setdefault(repo, {})
+        repo_data["baseline"] = {
+            "sha": sha,
+            "fingerprint": fingerprint,
+            "passed": passed,
+        }
+        path = self._readiness_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def _check_baseline(
+        self,
+        entry: LocalRepoEntry,
+        repo_config: RepoConfig,
+        paths: object,
+        fingerprint: str,
+    ) -> bool | None:
+        rc, head_out = self._git_runner(
+            ["git", "-C", entry.path, "rev-parse", "HEAD"], entry.path, None
+        )
+        sha = head_out.strip() if rc == 0 else ""
+        if not sha:
+            return None
+
+        cached = self._get_baseline(entry.repo)
+        if (
+            cached is not None
+            and cached.get("sha") == sha
+            and cached.get("fingerprint") == fingerprint
+            and isinstance(cached.get("passed"), bool)
+        ):
+            return cached["passed"]
+
+        cmd_env = {**env_vars(paths, os.environ.get("PATH", "")), **repo_config.test_env}
+        timeout_seconds = self.config.baseline_timeout_minutes * 60
+        runner = default_command_runner
+
+        def _baseline_runner(
+            args: list[str] | str,
+            cwd: str,
+            env: dict[str, str] | None,
+            shell: bool,
+        ) -> tuple[int, str]:
+            if runner is _real_default_command_runner:
+                return runner(args, cwd, env, shell, timeout=timeout_seconds)
+            return runner(args, cwd, env, shell)
+
+        result = run_gate(
+            repo_config.gate_commands, entry.path, cmd_env, run=_baseline_runner
+        )
+        self._record_baseline(entry.repo, sha, fingerprint, result.passed)
+        if not result.passed:
+            logger.warning(
+                "baseline red for %s at %s:\n%s",
+                entry.repo,
+                sha[:7],
+                format_gate_report(result)[-4000:],
+            )
+        return result.passed
 
     def _get_env_failed_fingerprint(self, repo: str) -> str | None:
         data = self._read_readiness()
@@ -481,6 +565,7 @@ class BoxLoop:
                 token_ok = self.github_client.can_read_variables(entry.repo)
                 has_engine_config = (repo_path / ".ticket-engine.toml").is_file()
                 env_ok = False
+                baseline_passed: bool | None = None
                 if cloned and token_ok and has_engine_config:
                     fp = env_fingerprint(
                         repo_path, repo_config.python_version, repo_config.install
@@ -499,6 +584,9 @@ class BoxLoop:
                         if env_res.ok:
                             env_ok = True
                             self._clear_env_failed(entry.repo)
+                            baseline_passed = self._check_baseline(
+                                entry, repo_config, env_res.paths, fp
+                            )
                         else:
                             env_ok = False
                             self._record_env_failed(entry.repo, fp)
@@ -508,6 +596,7 @@ class BoxLoop:
                     token_ok=token_ok,
                     has_engine_config=has_engine_config,
                     env_ok=env_ok,
+                    baseline_passed=baseline_passed,
                 )
                 reason = repo_readiness(facts)
                 if reason is not None:
@@ -791,6 +880,30 @@ class BoxLoop:
         status = self._current_box_status(world)
         self.github_client.update_issue_body(repo, issue_number, render_box_status(status))
         self._last_status_write = world.now
+
+        if self._repo_list_fn is not None:
+            owner = repo.split("/")[0]
+            not_ready_list = world.not_ready if world.not_ready else getattr(self, "_not_ready", ())
+            not_ready_by_repo = {nr.repo: nr.reason for nr in not_ready_list}
+            repos_in_tick = dict.fromkeys(
+                [nr.repo for nr in not_ready_list] + [r.repo for r in world.repos]
+            )
+            for target_repo in repos_in_tick:
+                if target_repo in not_ready_by_repo:
+                    since = self._not_ready_since.setdefault(target_repo, world.now)
+                    title, body = render_repo_not_ready_alert(
+                        target_repo, not_ready_by_repo[target_repo], owner, since
+                    )
+                    if self.github_client.find_open_issue(repo, "engine:box-alert", title) is None:
+                        self.github_client.create_issue(repo, title, body, ["engine:box-alert"])
+                else:
+                    self._not_ready_since.pop(target_repo, None)
+                    title, _ = render_repo_not_ready_alert(
+                        target_repo, NotReadyReason.baseline_red, owner, world.now
+                    )
+                    existing = self.github_client.find_open_issue(repo, "engine:box-alert", title)
+                    if existing is not None:
+                        self.github_client.close_issue(repo, existing)
 
     def _on_step(self, step: str) -> None:
         """The worker's status hook: remember the step and rewrite the issue now.

@@ -1,6 +1,6 @@
 # 62: The box runs each repo's baseline, and raises one alert per not-ready repo
 
-**Status:** in-progress
+**Status:** done
 
 **Runner:** any
 
@@ -29,7 +29,7 @@ same fakes as ticket 61, plus a fake command runner for the gate commands
 (monkeypatch `ticket_engine.box_worker.default_command_runner`) and a fake
 `git_runner` that answers `rev-parse HEAD` with a scripted SHA.
 
-- [ ] **The baseline runs when the default branch or environment changed.** After
+- [x] **The baseline runs when the default branch or environment changed.** After
   the environment is ready, the loop gets `HEAD` with
   `["git", "-C", path, "rev-parse", "HEAD"]` and compares `(sha, env fingerprint)`
   with the entry stored under the repo in `box_readiness.json`
@@ -42,18 +42,18 @@ same fakes as ticket 61, plus a fake command runner for the gate commands
   `test_baseline_runs_once_per_head_and_fingerprint`,
   `test_red_baseline_makes_the_repo_not_ready`,
   `test_new_head_reruns_a_red_baseline_and_clears_it_when_green`.
-- [ ] **Its output stays in the log.** A red baseline logs
+- [x] **Its output stays in the log.** A red baseline logs
   `logger.warning("baseline red for %s at %s:\n%s", repo, sha[:7], format_gate_report(result)[-4000:])`.
   Nothing from the output reaches GitHub. Test
   `test_baseline_output_never_reaches_a_github_request_body` (copy the approach of
   `test_agy_failure_text_never_reaches_a_github_request_body`).
-- [ ] **A time limit.** `LocalWorkerConfig` gains
+- [x] **A time limit.** `LocalWorkerConfig` gains
   `baseline_timeout_minutes: int = 30` (read by `load_local_config`). Each gate
   command runs with that timeout; a timeout counts as red. Add
   `baseline_timeout_minutes = 30` to the `toml` block in `docs/box-setup.md` so
   `test_config_example_is_real` still passes. Test
   `test_local_config_reads_baseline_timeout`.
-- [ ] **One alert per not-ready repo, closed when ready.** In `_write_status`, after
+- [x] **One alert per not-ready repo, closed when ready.** In `_write_status`, after
   updating the status body, for each repo in this tick's entries: if not ready,
   render `render_repo_not_ready_alert(repo, reason, owner, since)` and create it
   with label `engine:box-alert` unless `find_open_issue(engine_repo, "engine:box-alert", title)`
@@ -61,7 +61,7 @@ same fakes as ticket 61, plus a fake command runner for the gate commands
   box first saw the repo not ready this run. Tests
   `test_not_ready_repo_opens_one_alert_across_ticks` and
   `test_alert_closes_when_the_repo_becomes_ready`.
-- [ ] Existing tests unchanged. Every existing test passes with its assertions as they are (they use repo_list_fn=None, which skips readiness checks: keep it that way). No test is deleted, skipped or weakened. (no test: enforced by the integrity gate's existing checks)
+- [x] Existing tests unchanged. Every existing test passes with its assertions as they are (they use repo_list_fn=None, which skips readiness checks: keep it that way). No test is deleted, skipped or weakened. (no test: enforced by the integrity gate's existing checks)
 
 ## Gate
 
@@ -77,3 +77,9 @@ In CI order:
 - Running baselines in parallel with agy.
 
 ## Comments
+
+2026-12-03: Implemented per-repo baseline execution, caching, timeout config, and per-repo not-ready alert lifecycle.
+- `src/ticket_engine/box_worker.py`: added `_check_baseline`, `_get_baseline`, and `_record_baseline` in `BoxLoop`, running `run_gate(repo_config.gate_commands, entry.path, env)` when `(HEAD, env fingerprint)` changes, logging red baseline output via `logger.warning`, passing `baseline_passed` into `RepoFacts`, and opening/closing `engine:box-alert` issues per not-ready repo in `_write_status`.
+- `src/ticket_engine/local_config.py` & `docs/box-setup.md`: added `baseline_timeout_minutes: int = 30` to `LocalWorkerConfig`, `load_local_config`, and the example TOML block.
+- `src/ticket_engine/repo_env.py`: added optional `timeout: int = 1800` to `default_command_runner`.
+- `tests/test_box_worker.py`: added `test_baseline_runs_once_per_head_and_fingerprint`, `test_red_baseline_makes_the_repo_not_ready`, `test_new_head_reruns_a_red_baseline_and_clears_it_when_green`, `test_baseline_output_never_reaches_a_github_request_body`, `test_local_config_reads_baseline_timeout`, `test_not_ready_repo_opens_one_alert_across_ticks`, and `test_alert_closes_when_the_repo_becomes_ready`.
