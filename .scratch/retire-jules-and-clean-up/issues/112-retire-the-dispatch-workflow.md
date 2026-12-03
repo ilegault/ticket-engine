@@ -1,6 +1,6 @@
 # 112: Retire the dispatch workflow
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
