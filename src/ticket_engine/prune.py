@@ -34,14 +34,35 @@ class EscalationIssue:
 
 
 @dataclass(frozen=True)
+class Worktree:
+    """Minimal snapshot of a local git worktree."""
+
+    path: str
+    branch: str
+    clean: bool
+    pushed: bool
+    missing: bool
+
+
+@dataclass(frozen=True)
+class LocalBranch:
+    """Minimal snapshot of a local `ticket/*` branch."""
+
+    name: str
+    pushed: bool
+
+
+@dataclass(frozen=True)
 class PruneWorld:
-    """Static snapshot of a repository's default-branch tickets and remote state."""
+    """Static snapshot of a repository's default-branch tickets and remote/local state."""
 
     tickets: tuple[Ticket, ...]
     claim_branches: tuple[str, ...]
     ticket_branches: tuple[str, ...]
     open_pulls: tuple[OpenPull, ...]
     escalation_issues: tuple[EscalationIssue, ...]
+    worktrees: tuple[Worktree, ...] = ()
+    local_branches: tuple[LocalBranch, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -62,19 +83,51 @@ class CloseIssue:
 
 
 @dataclass(frozen=True)
+class RemoveWorktree:
+    """Action to remove a clean, pushed worktree of a resolved ticket."""
+
+    path: str
+    branch: str
+    ticket: str
+
+
+@dataclass(frozen=True)
+class DeleteLocalBranch:
+    """Action to delete a pushed local branch of a resolved ticket."""
+
+    name: str
+    ticket: str
+
+
+@dataclass(frozen=True)
+class ForgetMissingWorktrees:
+    """Action to prune stale git worktree registrations whose folder is gone."""
+
+
+@dataclass(frozen=True)
 class Kept:
-    """A remote branch or issue that is not deleted/closed, with its reason."""
+    """A remote or local branch, worktree, or issue that is kept, with its reason."""
 
     target: str
     ticket: str
     reason: str
+    scope: str = "remote"
+
+
+PruneAction = (
+    CloseIssue
+    | DeleteRemoteBranch
+    | RemoveWorktree
+    | DeleteLocalBranch
+    | ForgetMissingWorktrees
+)
 
 
 @dataclass(frozen=True)
 class PrunePlan:
-    """Pure plan of remote cleanup actions and kept items."""
+    """Pure plan of remote and local cleanup actions and kept items."""
 
-    actions: tuple[CloseIssue | DeleteRemoteBranch, ...]
+    actions: tuple[PruneAction, ...]
     kept: tuple[Kept, ...]
 
 
@@ -249,10 +302,130 @@ def plan_prune(world: PruneWorld) -> PrunePlan:
         key=lambda a: (a.ticket, 0 if a.branch.startswith("ticket/") else 1, a.branch)
     )
 
+    has_missing = False
+    kept_worktree_branches: set[str] = set()
+    remove_worktree_actions: list[RemoveWorktree] = []
+    delete_local_branch_actions: list[DeleteLocalBranch] = []
+
+    for wt in world.worktrees:
+        if wt.missing:
+            has_missing = True
+            continue
+        if not wt.branch.startswith("ticket/"):
+            continue
+        ticket = _match_ticket_branch(wt.branch, world.tickets)
+        if ticket is None:
+            kept_items.append(
+                Kept(
+                    target=wt.path,
+                    ticket="",
+                    reason="orphan ticket branch",
+                    scope="local",
+                )
+            )
+            kept_worktree_branches.add(wt.branch)
+            continue
+        effort = _ticket_effort(ticket)
+        key = (effort, ticket.number)
+        label = _ticket_label(effort, ticket.number)
+        if is_resolved(ticket, world.open_pulls):
+            if not wt.clean:
+                kept_items.append(
+                    Kept(
+                        target=wt.path,
+                        ticket=label,
+                        reason="uncommitted changes",
+                        scope="local",
+                    )
+                )
+                kept_worktree_branches.add(wt.branch)
+            elif not wt.pushed:
+                kept_items.append(
+                    Kept(
+                        target=wt.path,
+                        ticket=label,
+                        reason="unpushed commits",
+                        scope="local",
+                    )
+                )
+                kept_worktree_branches.add(wt.branch)
+            else:
+                remove_worktree_actions.append(
+                    RemoveWorktree(path=wt.path, branch=wt.branch, ticket=label)
+                )
+        else:
+            kept_items.append(
+                Kept(
+                    target=wt.path,
+                    ticket=label,
+                    reason=unresolved_reason(key, ticket),
+                    scope="local",
+                )
+            )
+            kept_worktree_branches.add(wt.branch)
+
+    for lb in world.local_branches:
+        if not lb.name.startswith("ticket/"):
+            continue
+        if lb.name in kept_worktree_branches:
+            continue
+        ticket = _match_ticket_branch(lb.name, world.tickets)
+        if ticket is None:
+            kept_items.append(
+                Kept(
+                    target=lb.name,
+                    ticket="",
+                    reason="orphan ticket branch",
+                    scope="local",
+                )
+            )
+            continue
+        effort = _ticket_effort(ticket)
+        key = (effort, ticket.number)
+        label = _ticket_label(effort, ticket.number)
+        if is_resolved(ticket, world.open_pulls):
+            if lb.pushed:
+                delete_local_branch_actions.append(
+                    DeleteLocalBranch(name=lb.name, ticket=label)
+                )
+            else:
+                kept_items.append(
+                    Kept(
+                        target=lb.name,
+                        ticket=label,
+                        reason="unpushed commits",
+                        scope="local",
+                    )
+                )
+        else:
+            kept_items.append(
+                Kept(
+                    target=lb.name,
+                    ticket=label,
+                    reason=unresolved_reason(key, ticket),
+                    scope="local",
+                )
+            )
+
+    remove_worktree_actions.sort(key=lambda a: (a.ticket, a.path))
+    delete_local_branch_actions.sort(key=lambda a: (a.ticket, a.name))
+    local_actions: list[PruneAction] = [
+        *remove_worktree_actions,
+        *delete_local_branch_actions,
+    ]
+    if has_missing:
+        local_actions.append(ForgetMissingWorktrees())
+
     return PrunePlan(
-        actions=tuple(close_actions) + tuple(branch_actions),
+        actions=tuple(close_actions) + tuple(branch_actions) + tuple(local_actions),
         kept=tuple(kept_items),
     )
+
+
+def _format_kept_line(item: Kept) -> str:
+    if item.ticket:
+        return f"  keep {item.target} ({item.ticket}): {item.reason}"
+    return f"  keep {item.target}: {item.reason}"
 
 
 def render_prune_plan(plan: PrunePlan, *, applied: bool) -> str:
@@ -262,18 +435,39 @@ def render_prune_plan(plan: PrunePlan, *, applied: bool) -> str:
         if applied
         else "engine-prune dry run: nothing was changed"
     )
+    remote_actions = [
+        a for a in plan.actions if isinstance(a, (CloseIssue, DeleteRemoteBranch))
+    ]
+    local_actions = [
+        a
+        for a in plan.actions
+        if isinstance(a, (RemoveWorktree, DeleteLocalBranch, ForgetMissingWorktrees))
+    ]
+    remote_kept = [item for item in plan.kept if item.scope != "local"]
+    local_kept = [item for item in plan.kept if item.scope == "local"]
+
     lines = [header, "Remote:"]
-    if not plan.actions and not plan.kept:
+    if not remote_actions and not remote_kept:
         lines.append("  nothing to do")
     else:
-        for action in plan.actions:
+        for action in remote_actions:
             if isinstance(action, CloseIssue):
                 lines.append(f"  close issue #{action.number} ({action.ticket})")
             elif isinstance(action, DeleteRemoteBranch):
                 lines.append(f"  delete branch {action.branch} ({action.ticket})")
-        for item in plan.kept:
-            if item.ticket:
-                lines.append(f"  keep {item.target} ({item.ticket}): {item.reason}")
-            else:
-                lines.append(f"  keep {item.target}: {item.reason}")
+        for item in remote_kept:
+            lines.append(_format_kept_line(item))
+
+    if local_actions or local_kept:
+        lines.append("Local:")
+        for action in local_actions:
+            if isinstance(action, RemoveWorktree):
+                lines.append(f"  remove worktree {action.path} ({action.ticket})")
+            elif isinstance(action, DeleteLocalBranch):
+                lines.append(f"  delete local branch {action.name} ({action.ticket})")
+            elif isinstance(action, ForgetMissingWorktrees):
+                lines.append("  forget missing worktrees")
+        for item in local_kept:
+            lines.append(_format_kept_line(item))
+
     return "\n".join(lines) + "\n"

@@ -28,11 +28,17 @@ from ticket_engine.local_worker import GitRunner, _default_git_runner
 from ticket_engine.parser import Ticket, TicketParser
 from ticket_engine.prune import (
     CloseIssue,
+    DeleteLocalBranch,
     DeleteRemoteBranch,
     EscalationIssue,
+    ForgetMissingWorktrees,
+    LocalBranch,
     OpenPull,
+    PruneAction,
     PrunePlan,
     PruneWorld,
+    RemoveWorktree,
+    Worktree,
     plan_prune,
     render_prune_plan,
 )
@@ -140,18 +146,133 @@ def _read_default_branch_tickets(
     return tuple(tickets)
 
 
-def _action_label(action: CloseIssue | DeleteRemoteBranch) -> str:
+def _is_branch_pushed(
+    git: GitRunner,
+    repo_path: str,
+    branch: str,
+    cache: dict[str, bool],
+) -> bool:
+    """Return True iff every commit on `branch` is reachable from a remote ref."""
+    if branch in cache:
+        return cache[branch]
+    rc, output = git(
+        ["git", "rev-list", "--count", branch, "--not", "--remotes"],
+        repo_path,
+        None,
+        None,
+    )
+    pushed = rc == 0 and output.strip() == "0"
+    cache[branch] = pushed
+    return pushed
+
+
+def _read_local_worktrees(
+    git: GitRunner,
+    repo_path: str,
+    pushed_cache: dict[str, bool],
+) -> tuple[Worktree, ...]:
+    """Read non-main git worktrees from `git worktree list --porcelain`."""
+    out = _run_git(git, ["git", "worktree", "list", "--porcelain"], repo_path)
+    if not out.strip():
+        return ()
+
+    stanzas = [s for s in out.strip().split("\n\n") if s.strip()]
+    worktrees: list[Worktree] = []
+    # First stanza is always the main checkout; never a candidate.
+    for stanza in stanzas[1:]:
+        wt_path = ""
+        branch = ""
+        missing = False
+        for line in stanza.splitlines():
+            if line.startswith("worktree "):
+                wt_path = line[len("worktree ") :].strip()
+            elif line.startswith("branch "):
+                ref = line[len("branch ") :].strip()
+                if ref.startswith("refs/heads/"):
+                    branch = ref[len("refs/heads/") :]
+            elif line.startswith("prunable"):
+                missing = True
+        if not wt_path:
+            continue
+        if missing:
+            worktrees.append(
+                Worktree(
+                    path=wt_path,
+                    branch=branch,
+                    clean=False,
+                    pushed=False,
+                    missing=True,
+                )
+            )
+            continue
+        if not branch.startswith("ticket/"):
+            continue
+        rc_st, out_st = git(
+            ["git", "-C", wt_path, "status", "--porcelain"],
+            wt_path,
+            None,
+            None,
+        )
+        clean = rc_st == 0 and not out_st.strip()
+        pushed = _is_branch_pushed(git, repo_path, branch, pushed_cache)
+        worktrees.append(
+            Worktree(
+                path=wt_path,
+                branch=branch,
+                clean=clean,
+                pushed=pushed,
+                missing=False,
+            )
+        )
+    return tuple(worktrees)
+
+
+def _read_local_branches(
+    git: GitRunner,
+    repo_path: str,
+    pushed_cache: dict[str, bool],
+) -> tuple[LocalBranch, ...]:
+    """Read local `ticket/*` branches and whether each is fully pushed."""
+    out = _run_git(
+        git,
+        ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/ticket/"],
+        repo_path,
+    )
+    branches: list[LocalBranch] = []
+    for raw_line in out.splitlines():
+        name = raw_line.strip()
+        if not name:
+            continue
+        pushed = _is_branch_pushed(git, repo_path, name, pushed_cache)
+        branches.append(LocalBranch(name=name, pushed=pushed))
+    return tuple(branches)
+
+
+def _action_label(action: PruneAction) -> str:
     if isinstance(action, CloseIssue):
         return f"close issue #{action.number}"
-    return f"delete branch {action.branch}"
+    if isinstance(action, DeleteRemoteBranch):
+        return f"delete branch {action.branch}"
+    if isinstance(action, RemoveWorktree):
+        return f"remove worktree {action.path}"
+    if isinstance(action, DeleteLocalBranch):
+        return f"delete local branch {action.name}"
+    return "forget missing worktrees"
 
 
-def apply_plan(plan: PrunePlan, repo: str, github: Any) -> list[str]:
-    """Execute a `PrunePlan` against GitHub, continuing past individual failures.
+def apply_plan(
+    plan: PrunePlan,
+    repo: str,
+    github: Any,
+    git_runner: GitRunner | None = None,
+    repo_path: str = ".",
+) -> list[str]:
+    """Execute a `PrunePlan` against GitHub and local git, continuing past failures.
 
     Returns a list of `failed: <action> (<error class or HTTP code>)` lines.
     Never logs or returns response bodies or tokens (ADR 0002).
     """
+    git: GitRunner = git_runner if git_runner is not None else _default_git_runner
     failures: list[str] = []
     for action in plan.actions:
         label = _action_label(action)
@@ -161,6 +282,12 @@ def apply_plan(plan: PrunePlan, repo: str, github: Any) -> list[str]:
                 github.close_issue(repo, action.number)
             elif isinstance(action, DeleteRemoteBranch):
                 github.delete_branch(repo, action.branch)
+            elif isinstance(action, RemoveWorktree):
+                _run_git(git, ["git", "worktree", "remove", action.path], repo_path)
+            elif isinstance(action, DeleteLocalBranch):
+                _run_git(git, ["git", "branch", "-D", action.name], repo_path)
+            elif isinstance(action, ForgetMissingWorktrees):
+                _run_git(git, ["git", "worktree", "prune"], repo_path)
         except urllib.error.HTTPError as exc:
             detail = f"HTTP {exc.code}"
             logger.warning("Prune action failed (%s on %s): %s", label, repo, detail)
@@ -236,12 +363,21 @@ def main(
         if isinstance(item, dict) and "number" in item
     )
 
+    worktrees: tuple[Worktree, ...] = ()
+    local_branches: tuple[LocalBranch, ...] = ()
+    if not args.remote_only:
+        pushed_cache: dict[str, bool] = {}
+        worktrees = _read_local_worktrees(git, repo_path, pushed_cache)
+        local_branches = _read_local_branches(git, repo_path, pushed_cache)
+
     world = PruneWorld(
         tickets=tickets,
         claim_branches=claim_branches,
         ticket_branches=ticket_branches,
         open_pulls=open_pulls,
         escalation_issues=escalation_issues,
+        worktrees=worktrees,
+        local_branches=local_branches,
     )
     plan = plan_prune(world)
     print(render_prune_plan(plan, applied=args.apply), end="")
@@ -249,7 +385,7 @@ def main(
     if not args.apply:
         return 0
 
-    failures = apply_plan(plan, repo, client)
+    failures = apply_plan(plan, repo, client, git_runner=git, repo_path=repo_path)
     for line in failures:
         print(line)
     return 1 if failures else 0

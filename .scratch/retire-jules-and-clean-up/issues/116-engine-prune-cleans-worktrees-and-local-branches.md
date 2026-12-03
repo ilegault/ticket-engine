@@ -1,6 +1,6 @@
 # 116: `engine-prune` cleans a resolved ticket's worktree and local branch, never unpushed work
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Runner:** any
 
@@ -46,11 +46,11 @@ Tests: core tests are pure; command tests use the fake git runner.
 
 ## Acceptance criteria
 
-- [ ] Test `test_resolved_tickets_clean_pushed_worktree_and_branch_are_removed` in `tests/test_prune.py`: the plan holds `RemoveWorktree` then `DeleteLocalBranch` for it.
-- [ ] Test `test_dirty_or_unpushed_worktree_is_kept_with_its_reason` in `tests/test_prune.py`: a resolved ticket's dirty worktree is kept `uncommitted changes`; a clean one with unpushed commits is kept `unpushed commits`; neither branch is deleted.
-- [ ] Test `test_main_checkout_and_unresolved_worktrees_are_never_planned` in `tests/test_prune.py`: the main checkout (on `master`) and a worktree of a `ready-for-agent` ticket produce no action.
-- [ ] Test `test_prune_apply_never_forces_a_worktree_removal` in `tests/test_prune_command.py`: with `--apply`, the fake git runner's recorded calls are, in order: the `worktree` removal of the path with no `--force` argument, then `branch -D <name>`, then `worktree prune` when a missing worktree exists.
-- [ ] Test `test_remote_only_never_runs_a_local_git_change` in `tests/test_prune_command.py`: with `--remote-only --apply`, the fake git runner sees no `worktree` or `branch -D` command.
+- [x] Test `test_resolved_tickets_clean_pushed_worktree_and_branch_are_removed` in `tests/test_prune.py`: the plan holds `RemoveWorktree` then `DeleteLocalBranch` for it.
+- [x] Test `test_dirty_or_unpushed_worktree_is_kept_with_its_reason` in `tests/test_prune.py`: a resolved ticket's dirty worktree is kept `uncommitted changes`; a clean one with unpushed commits is kept `unpushed commits`; neither branch is deleted.
+- [x] Test `test_main_checkout_and_unresolved_worktrees_are_never_planned` in `tests/test_prune.py`: the main checkout (on `master`) and a worktree of a `ready-for-agent` ticket produce no action.
+- [x] Test `test_prune_apply_never_forces_a_worktree_removal` in `tests/test_prune_command.py`: with `--apply`, the fake git runner's recorded calls are, in order: the `worktree` removal of the path with no `--force` argument, then `branch -D <name>`, then `worktree prune` when a missing worktree exists.
+- [x] Test `test_remote_only_never_runs_a_local_git_change` in `tests/test_prune_command.py`: with `--remote-only --apply`, the fake git runner sees no `worktree` or `branch -D` command.
 
 ## Out of scope
 
@@ -67,3 +67,5 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+2026-12-03: Extended `src/ticket_engine/prune.py` with `Worktree`, `LocalBranch`, `RemoveWorktree`, `DeleteLocalBranch`, `ForgetMissingWorktrees`, local planning in `plan_prune`, and the `Local:` section in `render_prune_plan`. Extended `src/ticket_engine/prune_command.py` to read `git worktree list --porcelain`, `git -C <wt> status --porcelain`, `git rev-list --count <branch> --not --remotes`, and `git for-each-ref refs/heads/ticket/` (skipped under `--remote-only`), and updated `apply_plan` to run `git worktree remove` (never `--force`), `git branch -D`, and `git worktree prune`. Covered by the five named tests in `tests/test_prune.py` and `tests/test_prune_command.py`.

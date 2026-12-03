@@ -122,6 +122,10 @@ def _make_git_runner(
             if rel_path in contents:
                 return 0, contents[rel_path]
             return 128, "fatal: path not found"
+        if args == ["git", "worktree", "list", "--porcelain"]:
+            return 0, ""
+        if args[:2] == ["git", "for-each-ref"]:
+            return 0, ""
         raise AssertionError(f"Unexpected git command: {args}")
 
     return runner
@@ -237,3 +241,107 @@ def test_prune_token_falls_back_in_order_and_fails_loudly(tmp_path, monkeypatch,
         "engine-prune needs a GitHub token: pass --token, set GITHUB_TOKEN or PIPELINE_TOKEN, or log in with gh"
         in err
     )
+
+
+def test_prune_apply_never_forces_a_worktree_removal(tmp_path, capsys):
+    rel_path = ".scratch/e/issues/01-done-thing.md"
+    wt_path = str(tmp_path / ".worktrees" / "ticket-e-01-done-thing")
+    missing_path = str(tmp_path / ".worktrees" / "ticket-e-99-gone")
+    branch = "ticket/e-01-done-thing"
+    porcelain = (
+        f"worktree {tmp_path}\n"
+        "HEAD 1111111\n"
+        "branch refs/heads/master\n\n"
+        f"worktree {wt_path}\n"
+        "HEAD 2222222\n"
+        f"branch refs/heads/{branch}\n\n"
+        f"worktree {missing_path}\n"
+        "HEAD 3333333\n"
+        "branch refs/heads/ticket/e-99-gone\n"
+        "prunable gitdir file points to non-existent location\n"
+    )
+    recorded_calls: list[list[str]] = []
+
+    def git_runner(
+        args: list[str],
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> tuple[int, str]:
+        recorded_calls.append(list(args))
+        if args[:3] == ["git", "fetch", "--prune"]:
+            return 0, ""
+        if args[:4] == ["git", "remote", "get-url", "origin"]:
+            return 0, "https://github.com/owner/repo.git\n"
+        if args[:4] == ["git", "ls-tree", "-r", "--name-only"]:
+            return 0, rel_path + "\n"
+        if len(args) >= 3 and args[:2] == ["git", "show"]:
+            return 0, _done_ticket_md(1, "Done thing")
+        if args == ["git", "worktree", "list", "--porcelain"]:
+            return 0, porcelain
+        if args == ["git", "-C", wt_path, "status", "--porcelain"]:
+            return 0, ""
+        if args[:3] == ["git", "rev-list", "--count"]:
+            return 0, "0\n"
+        if args[:2] == ["git", "for-each-ref"]:
+            return 0, branch + "\n"
+        if args == ["git", "worktree", "remove", wt_path]:
+            return 0, ""
+        if args == ["git", "branch", "-D", branch]:
+            return 0, ""
+        if args == ["git", "worktree", "prune"]:
+            return 0, ""
+        raise AssertionError(f"Unexpected git command: {args}")
+
+    gh = _FakeGitHub()
+    rc = main([str(tmp_path), "--apply"], github_client=gh, git_runner=git_runner)
+
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "engine-prune applied" in out
+    assert f"remove worktree {wt_path} (e/01)" in out
+    assert f"delete local branch {branch} (e/01)" in out
+    assert "forget missing worktrees" in out
+
+    apply_calls = [
+        c
+        for c in recorded_calls
+        if c[:3] in (["git", "worktree", "remove"], ["git", "branch", "-D"], ["git", "worktree", "prune"])
+    ]
+    assert apply_calls == [
+        ["git", "worktree", "remove", wt_path],
+        ["git", "branch", "-D", branch],
+        ["git", "worktree", "prune"],
+    ]
+    for call in apply_calls:
+        assert "--force" not in call
+        assert "-f" not in call
+
+
+def test_remote_only_never_runs_a_local_git_change(tmp_path, capsys):
+    rel_path = ".scratch/e/issues/01-done-thing.md"
+    recorded_calls: list[list[str]] = []
+
+    def git_runner(
+        args: list[str],
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> tuple[int, str]:
+        recorded_calls.append(list(args))
+        if args[:3] == ["git", "fetch", "--prune"]:
+            return 0, ""
+        if args[:4] == ["git", "remote", "get-url", "origin"]:
+            return 0, "https://github.com/owner/repo.git\n"
+        if args[:4] == ["git", "ls-tree", "-r", "--name-only"]:
+            return 0, rel_path + "\n"
+        if len(args) >= 3 and args[:2] == ["git", "show"]:
+            return 0, _done_ticket_md(1, "Done thing")
+        raise AssertionError(f"Unexpected git command: {args}")
+
+    gh = _FakeGitHub(claim_branches=["claim/e/01"])
+    rc = main([str(tmp_path), "--remote-only", "--apply"], github_client=gh, git_runner=git_runner)
+
+    assert rc == 0
+    assert ("delete_branch", "owner/repo", "claim/e/01") in gh.calls
+    assert not any("worktree" in c or c[:3] == ["git", "branch", "-D"] for c in recorded_calls)

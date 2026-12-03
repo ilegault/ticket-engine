@@ -15,12 +15,16 @@ import pathlib
 from ticket_engine.parser import Ticket, TicketParser
 from ticket_engine.prune import (
     CloseIssue,
+    DeleteLocalBranch,
     DeleteRemoteBranch,
     EscalationIssue,
     Kept,
+    LocalBranch,
     OpenPull,
     PrunePlan,
     PruneWorld,
+    RemoveWorktree,
+    Worktree,
     plan_prune,
     render_prune_plan,
 )
@@ -198,3 +202,91 @@ def test_prune_core_does_no_io():
 
     for forbidden_call in ("open(", "datetime.now"):
         assert forbidden_call not in source, f"Forbidden call {forbidden_call!r} in prune.py"
+
+
+def test_resolved_tickets_clean_pushed_worktree_and_branch_are_removed():
+    ticket = _parse_ticket("add-repo", 61, "box-checks", "done")
+    wt_path = "/repo/.worktrees/ticket-add-repo-61-box-checks"
+    branch = "ticket/add-repo-61-box-checks"
+    world = PruneWorld(
+        tickets=(ticket,),
+        claim_branches=(),
+        ticket_branches=(),
+        open_pulls=(),
+        escalation_issues=(),
+        worktrees=(
+            Worktree(path=wt_path, branch=branch, clean=True, pushed=True, missing=False),
+        ),
+        local_branches=(LocalBranch(name=branch, pushed=True),),
+    )
+
+    plan = plan_prune(world)
+
+    assert plan.actions == (
+        RemoveWorktree(path=wt_path, branch=branch, ticket="add-repo/61"),
+        DeleteLocalBranch(name=branch, ticket="add-repo/61"),
+    )
+    assert plan.kept == ()
+    rendered = render_prune_plan(plan, applied=False)
+    assert (
+        "Local:\n"
+        f"  remove worktree {wt_path} (add-repo/61)\n"
+        f"  delete local branch {branch} (add-repo/61)\n"
+    ) in rendered
+
+
+def test_dirty_or_unpushed_worktree_is_kept_with_its_reason():
+    t_dirty = _parse_ticket("add-repo", 61, "dirty", "done")
+    t_unpushed = _parse_ticket("add-repo", 62, "unpushed", "done")
+    wt_dirty = "/repo/.worktrees/ticket-add-repo-61-dirty"
+    br_dirty = "ticket/add-repo-61-dirty"
+    wt_unpushed = "/repo/.worktrees/ticket-add-repo-62-unpushed"
+    br_unpushed = "ticket/add-repo-62-unpushed"
+
+    world = PruneWorld(
+        tickets=(t_dirty, t_unpushed),
+        claim_branches=(),
+        ticket_branches=(),
+        open_pulls=(),
+        escalation_issues=(),
+        worktrees=(
+            Worktree(path=wt_dirty, branch=br_dirty, clean=False, pushed=True, missing=False),
+            Worktree(path=wt_unpushed, branch=br_unpushed, clean=True, pushed=False, missing=False),
+        ),
+        local_branches=(
+            LocalBranch(name=br_dirty, pushed=True),
+            LocalBranch(name=br_unpushed, pushed=False),
+        ),
+    )
+
+    plan = plan_prune(world)
+
+    assert plan.actions == ()
+    assert Kept(target=wt_dirty, ticket="add-repo/61", reason="uncommitted changes", scope="local") in plan.kept
+    assert Kept(target=wt_unpushed, ticket="add-repo/62", reason="unpushed commits", scope="local") in plan.kept
+
+
+def test_main_checkout_and_unresolved_worktrees_are_never_planned():
+    t_ready = _parse_ticket("add-repo", 61, "ready", "ready-for-agent")
+    wt_ready = "/repo/.worktrees/ticket-add-repo-61-ready"
+    br_ready = "ticket/add-repo-61-ready"
+
+    world = PruneWorld(
+        tickets=(t_ready,),
+        claim_branches=(),
+        ticket_branches=(),
+        open_pulls=(),
+        escalation_issues=(),
+        worktrees=(
+            Worktree(path="/repo", branch="master", clean=True, pushed=True, missing=False),
+            Worktree(path=wt_ready, branch=br_ready, clean=True, pushed=True, missing=False),
+        ),
+        local_branches=(LocalBranch(name=br_ready, pushed=True),),
+    )
+
+    plan = plan_prune(world)
+
+    assert plan.actions == ()
+    assert plan.kept == (
+        Kept(target=wt_ready, ticket="add-repo/61", reason="not done", scope="local"),
+    )
