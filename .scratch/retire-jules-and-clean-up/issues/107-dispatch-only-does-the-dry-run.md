@@ -1,6 +1,6 @@
 # 107: `dispatch` only does the dry run: the live dispatcher and the Jules adapter are deleted
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
