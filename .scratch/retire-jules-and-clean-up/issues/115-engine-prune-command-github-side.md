@@ -1,6 +1,6 @@
 # 115: `engine-prune` prunes a repo's GitHub side, as a dry run unless told to apply
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Runner:** any
 
@@ -50,12 +50,12 @@ has the shape of `local_worker.GitRunner`; tests pass fakes for git, GitHub and
 
 ## Acceptance criteria
 
-- [ ] Test `test_prune_without_apply_changes_nothing` in `tests/test_prune_command.py`: with a fake world containing one resolved ticket, `main([path])` prints the dry-run text and the fake GitHub client receives no `delete_branch`, `comment_on_issue` or `close_issue` call; exit 0.
-- [ ] Test `test_prune_with_apply_makes_exactly_the_planned_calls` in `tests/test_prune_command.py`: the same world with `--apply` produces, in order, `comment_on_issue`, `close_issue`, then `delete_branch` for the ticket branch and the claim, and nothing else; exit 0.
-- [ ] Test `test_failed_prune_action_is_reported_and_the_rest_still_run` in `tests/test_prune_command.py`: the fake raises `HTTPError` 422 on the first `delete_branch`; the second still runs, the output has a `failed:` line naming the branch and `HTTP 422`, and the exit code is 1.
-- [ ] Test `test_prune_reads_tickets_from_the_default_branch_not_the_checkout` in `tests/test_prune_command.py`: the fake git runner answers `git show origin/master:<path>` with a done ticket while the working-tree file says `ready-for-agent`; the claim is planned for deletion.
-- [ ] Test `test_prune_token_falls_back_in_order_and_fails_loudly` in `tests/test_prune_command.py`: with only `PIPELINE_TOKEN` set it is used; with no env and `token_fn` returning `gho_x` that is used; with neither, stderr has the exact message and exit code 2.
-- [ ] Test `test_github_client_lists_branches_and_open_pulls_and_comments` in `tests/test_github_adapter.py`: with the client's request function faked as the existing tests there do, the three new methods call the expected endpoints and parse their results.
+- [x] Test `test_prune_without_apply_changes_nothing` in `tests/test_prune_command.py`: with a fake world containing one resolved ticket, `main([path])` prints the dry-run text and the fake GitHub client receives no `delete_branch`, `comment_on_issue` or `close_issue` call; exit 0.
+- [x] Test `test_prune_with_apply_makes_exactly_the_planned_calls` in `tests/test_prune_command.py`: the same world with `--apply` produces, in order, `comment_on_issue`, `close_issue`, then `delete_branch` for the ticket branch and the claim, and nothing else; exit 0.
+- [x] Test `test_failed_prune_action_is_reported_and_the_rest_still_run` in `tests/test_prune_command.py`: the fake raises `HTTPError` 422 on the first `delete_branch`; the second still runs, the output has a `failed:` line naming the branch and `HTTP 422`, and the exit code is 1.
+- [x] Test `test_prune_reads_tickets_from_the_default_branch_not_the_checkout` in `tests/test_prune_command.py`: the fake git runner answers `git show origin/master:<path>` with a done ticket while the working-tree file says `ready-for-agent`; the claim is planned for deletion.
+- [x] Test `test_prune_token_falls_back_in_order_and_fails_loudly` in `tests/test_prune_command.py`: with only `PIPELINE_TOKEN` set it is used; with no env and `token_fn` returning `gho_x` that is used; with neither, stderr has the exact message and exit code 2.
+- [x] Test `test_github_client_lists_branches_and_open_pulls_and_comments` in `tests/test_github_adapter.py`: with the client's request function faked as the existing tests there do, the three new methods call the expected endpoints and parse their results.
 
 ## Out of scope
 
@@ -72,3 +72,8 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+### 2026-12-03
+- Added `src/ticket_engine/prune_command.py` with `apply_plan` and `main`, and registered `engine-prune = "ticket_engine.prune_command:main"` in `pyproject.toml`.
+- Added `GitHubClient.list_branches`, `GitHubClient.list_open_pulls`, and `GitHubClient.comment_on_issue` in `src/ticket_engine/github.py`.
+- Covered all six acceptance criteria in `tests/test_prune_command.py` (`test_prune_without_apply_changes_nothing`, `test_prune_with_apply_makes_exactly_the_planned_calls`, `test_failed_prune_action_is_reported_and_the_rest_still_run`, `test_prune_reads_tickets_from_the_default_branch_not_the_checkout`, `test_prune_token_falls_back_in_order_and_fails_loudly`) and `tests/test_github_adapter.py` (`test_github_client_lists_branches_and_open_pulls_and_comments`).
