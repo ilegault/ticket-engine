@@ -1,6 +1,6 @@
 # 116: `engine-prune` cleans a resolved ticket's worktree and local branch, never unpushed work
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
