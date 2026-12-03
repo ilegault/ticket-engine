@@ -1,6 +1,6 @@
 # 62: The box runs each repo's baseline, and raises one alert per not-ready repo
 
-**Status:** done
+**Status:** blocked
 
 **Runner:** any
 
@@ -83,3 +83,16 @@ In CI order:
 - `src/ticket_engine/local_config.py` & `docs/box-setup.md`: added `baseline_timeout_minutes: int = 30` to `LocalWorkerConfig`, `load_local_config`, and the example TOML block.
 - `src/ticket_engine/repo_env.py`: added optional `timeout: int = 1800` to `default_command_runner`.
 - `tests/test_box_worker.py`: added `test_baseline_runs_once_per_head_and_fingerprint`, `test_red_baseline_makes_the_repo_not_ready`, `test_new_head_reruns_a_red_baseline_and_clears_it_when_green`, `test_baseline_output_never_reaches_a_github_request_body`, `test_local_config_reads_baseline_timeout`, `test_not_ready_repo_opens_one_alert_across_ticks`, and `test_alert_closes_when_the_repo_becomes_ready`.
+
+## Escalation — 2026-12-03
+Repo: ilegault/ticket-engine   Ticket: 62 The box runs each repo's baseline, and raises one alert per not-ready repo   Branch: ticket/add-repo-62-box-runs-the-baseline-and-raises-alerts
+Goal: Run each repo's `gate_commands` as a baseline on `HEAD` inside its repo environment, cache the result in `box_readiness.json`, and manage one `engine:box-alert` issue per not-ready repo.
+Attempt 1: Implemented all 5 acceptance criteria and 7 named tests; `ruff check .`, `check_tests_first.py`, and all 236 selected tests pass; `integrity_runner --local` passed Check 7 (all 7 new tests failed on base code) but failed Check 9 because `origin/master`'s base copy of ticket 62 backticks `test_env`, `test_agy_failure_text_never_reaches_a_github_request_body`, and `test_config_example_is_real` inside acceptance criteria.
+Failing output (exact, trimmed to the relevant lines):
+```
+- Check 7 pass: All 7 new test(s) failed on base code (runtime 20.62s)
+- Check 9 fail: criterion "**The baseline runs when the default branch or environment c" names `test_env`, which is not in the PR's tests
+- Check 9 fail: `test_agy_failure_text_never_reaches_a_github_request_body` (criterion "**Its output stays in the log.** A red baseline logs `logger") did not fail on the base code, so it does not prove the criterion
+- Check 9 fail: `test_config_example_is_real` (criterion "**A time limit.** `LocalWorkerConfig` gains `baseline_timeou") did not fail on the base code, so it does not prove the criterion
+```
+Decision needed: Update `origin/master`'s copy of `.scratch/add-repo/issues/62-box-runs-the-baseline-and-raises-alerts.md` so `test_env`, `test_agy_failure_text_never_reaches_a_github_request_body`, and `test_config_example_is_real` are not matched as new named tests by Check 9 (or exempt them), then re-run CI on the draft PR.
