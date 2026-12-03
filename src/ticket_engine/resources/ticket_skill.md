@@ -18,8 +18,8 @@ the session; do not wander into the next ticket.
 answer a question in it. Never ask for confirmation, approval or feedback ("does
 this look correct?", "shall I proceed?"). Every choice this skill leaves to you is
 yours to make; write it down under the ticket's `## Comments` and carry on. When
-something truly blocks you, escalate (section 6) instead of asking. If a Jules
-worker asks anyway, the engine replies "proceed" a limited number of times
+something truly blocks you, escalate (section 7) instead of asking. If a worker
+asks anyway, the engine replies "proceed" a limited number of times
 (`max_auto_replies`) and then escalates the ticket for you (ticket-engine ADR 0004).
 
 ---
@@ -174,47 +174,7 @@ this will be reverted:
 
 ---
 
-## 6. If you are a Jules worker
-
-This section applies when executing as a Jules cloud worker:
-
-- **Do not push.** Jules pushes changes automatically.
-- **Do not open or edit PRs.** Do not run `gh pr create` or edit PR descriptions;
-  the Jules session is configured with `automationMode: AUTO_CREATE_PR` and creates
-  the pull request automatically.
-- **CI is watched for you.** The engine dispatcher monitors the pull request and
-  CI checks.
-- **Red CI.** The engine does not yet send you CI results. Before you
-  finish, run every gate command yourself and fix what fails; never mute or weaken
-  a test to do it.
-- **Mark the ticket done in the same PR.** As your last step, in the ticket file:
-  set `Status: done`, tick every criterion you implemented and verified (`- [x]`),
-  and replace the progress note under `## Comments` with a dated summary of what
-  was built and which tests cover which criterion. The integrity gate fails a PR
-  that does not change its ticket file this way.
-- **Budget: up to three fix attempts.** If red CI persists after three attempts,
-  or if tests cannot pass without muting or weakening them, escalate immediately.
-- **Escalation brief format.** When escalating, set the ticket's `Status:` to
-  `blocked`, and write an escalation brief under `## Comments` in the exact
-  format:
-  ```markdown
-  ## Escalation — <YYYY-MM-DD>
-  Ticket: <NN> <title>   Branch: <branch>
-  Goal: <one sentence from "What to build">
-  Attempt 1: <what you tried> → <result>
-  Attempt 2: <what you tried> → <result>
-  Attempt 3: <what you tried> → <result>
-  Failing output (exact, trimmed to the relevant lines):
-  ```
-  <paste exact output>
-  ```
-  Decision needed: <the one question a human or stronger model must answer>
-  ```
-  This brief is written so the developer can paste it directly into a stronger model.
-
----
-
-## 6b. If you are a local (agy) worker
+## 6. If you are a local (agy) worker
 
 This section applies when executing as a local Antigravity CLI worker:
 
@@ -235,7 +195,7 @@ This section applies when executing as a local Antigravity CLI worker:
 
 ## 7. Landing or escalating (for local / human workers)
 
-When running locally (outside of Jules):
+When the worker runs locally:
 
 **The box's local worker does steps 3–5 for you; skip them when running under it.**
 
@@ -264,8 +224,21 @@ When running locally (outside of Jules):
 ### Escalating
 1. Commit finished work to the ticket branch.
 2. Set the ticket's `Status:` to `blocked`.
-3. Under `## Comments`, write the escalation brief using the exact format from
-   Section 6.
+3. Under `## Comments`, write the escalation brief in the exact format:
+   ```markdown
+   ## Escalation — <YYYY-MM-DD>
+   Ticket: <NN> <title>   Branch: <branch>
+   Goal: <one sentence from "What to build">
+   Attempt 1: <what you tried> → <result>
+   Attempt 2: <what you tried> → <result>
+   Attempt 3: <what you tried> → <result>
+   Failing output (exact, trimmed to the relevant lines):
+   ```
+   <paste exact output>
+   ```
+   Decision needed: <the one question a human or stronger model must answer>
+   ```
+   This brief is written so the developer can paste it directly into a stronger model.
 4. If a PR exists and `gh` is available, convert it to draft (`gh pr ready --undo`);
    otherwise convert it via the GitHub web UI.
 5. Finish the session. The brief is the report; do not wait for a reply.

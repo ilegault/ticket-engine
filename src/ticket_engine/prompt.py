@@ -2,34 +2,22 @@
 
 WHY THIS EXISTS
 ---------------
-Phase 1 Spec §Implementation Decisions (Prompt) and Ticket 02 require that
-the dispatcher can assemble the exact prompt a Jules session receives for a
-given ticket.
+Phase 1 Spec §Implementation Decisions (Prompt), Ticket 02, and ADR 0015 require
+that the engine can assemble the exact prompt a worker receives for a given ticket.
 
 The prompt brings together:
 1. The runner-agnostic ticket skill instructions.
 2. The target repository name and exact ticket path.
 3. The strict orientation order: read AGENTS.md, the ticket file, ADRs in
    docs/adr/, and CONTEXT.md first.
-4. An unattended-run rule: never stop to ask for confirmation. Jules sessions are
-   created with plan approval off, but the agent could still pause on its own to ask
-   "does this plan look correct?", which stalls the ticket overnight because nobody
-   answers. The rule lives here, not only in the skill, because `load_ticket_skill`
-   prefers the target repo's own copy of the skill, which the engine does not control.
+4. An unattended-run rule: never stop to ask for confirmation. A worker could pause
+   on its own to ask "does this plan look correct?", which stalls the ticket
+   overnight because nobody answers. The rule lives here, not only in the skill,
+   because `load_ticket_skill` prefers the target repo's own copy of the skill,
+   which the engine does not control.
 5. A required final step: update this ticket's file (Status: done, every criterion
-   ticked, a dated summary under ## Comments) in the same PR. Jules merged two tickets
-   without doing this, because the skill only told local workers to; the tickets then
-   read as unfinished, kept their claims, and blocked the queue. It lives here for the
+   ticked, a dated summary under ## Comments) in the same PR. It lives here for the
    same reason as rule 4, and the integrity gate fails any PR that skips it.
-6. An optional handoff section (ADR 0006 rule 6, ticket 25) when the box already
-   pushed a checkpoint for this ticket before it was released to Jules. The Jules
-   session still starts from the default branch, never the checkpoint branch,
-   because the PR Jules opens must have the default branch as its base; merging
-   the checkpoint into the session's own working copy is how it picks up where the
-   box left off without changing that base. The merge is best effort by design: if
-   the box's branch has diverged in a way that cannot fast-forward or auto-merge,
-   the worker starts the ticket fresh rather than getting stuck resolving another
-   worker's conflict.
 
 CRITICAL PRIVACY AND LOGGING INVARIANT:
 As required by ADR 0002 and the Phase 1 Spec: Prompts and secrets must NEVER
@@ -42,8 +30,6 @@ from __future__ import annotations
 import pathlib
 import re
 from importlib import resources
-
-from ticket_engine.dispatch import Handoff
 
 _DEFAULT_SKILL_REL_PATH = pathlib.Path(".agents/skills/ticket/SKILL.md")
 
@@ -113,25 +99,11 @@ def _final_step_rule(ticket_path: str) -> str:
     )
 
 
-def _handoff_section(handoff: Handoff) -> str:
-    return (
-        f"A previous worker pushed a checkpoint to branch {handoff.branch}.\n"
-        f"Run: git fetch origin {handoff.branch} && git merge --no-edit FETCH_HEAD\n"
-        "If that fails, start the ticket fresh from the default branch and say so under ## Comments.\n"
-        f"{handoff.note}"
-    )
-
-
-def assemble_prompt(
-    skill_text: str, repo: str, ticket_path: str, handoff: Handoff | None = None
-) -> str:
-    """Assemble the prompt for an implementing worker (such as Jules).
+def assemble_prompt(skill_text: str, repo: str, ticket_path: str) -> str:
+    """Assemble the prompt for an implementing worker.
 
     Takes the runner-agnostic skill text, the target repository name, and the
-    ticket path, and returns the full prompt. When `handoff` is given, a
-    checkpoint section tells the worker to fetch and merge the branch the box
-    already pushed for this ticket and continue from its progress note
-    (ADR 0006 rule 6). Without a handoff, the output is unchanged.
+    ticket path, and returns the full prompt.
 
     In accordance with ADR 0002 and the Spec, this function does NO logging,
     printing, or external I/O.
@@ -154,26 +126,12 @@ def assemble_prompt(
         "## UNATTENDED RUN — NO HUMAN IS WATCHING",
         _UNATTENDED_RULE,
         "",
+        "## FINAL STEP — MARK THE TICKET DONE IN THIS PR",
+        _final_step_rule(clean_ticket_path),
+        "",
+        "## TICKET IMPLEMENTATION SKILL AND RULES",
+        skill_text.strip(),
     ]
-
-    if handoff is not None:
-        prompt_parts.extend(
-            [
-                "## HANDOFF — CONTINUE FROM A CHECKPOINT",
-                _handoff_section(handoff),
-                "",
-            ]
-        )
-
-    prompt_parts.extend(
-        [
-            "## FINAL STEP — MARK THE TICKET DONE IN THIS PR",
-            _final_step_rule(clean_ticket_path),
-            "",
-            "## TICKET IMPLEMENTATION SKILL AND RULES",
-            skill_text.strip(),
-        ]
-    )
 
     return "\n".join(prompt_parts)
 
@@ -181,9 +139,8 @@ def assemble_prompt(
 def extract_progress_note(ticket_text: str) -> str:
     """Extract the most recent progress note from a ticket's ## Comments section.
 
-    Shared by the live dispatcher (for a box's handoff to Jules, ADR 0006 rule 6)
-    and the local worker's own checkpoint/resume prompt, so both read a ticket's
-    progress note the same way.
+    Used by the local worker's checkpoint/resume prompt so progress notes are
+    read consistently.
     """
     match = re.search(r"^##\s+Comments\s*\n(.*?)(?=^##|\Z)", ticket_text, re.MULTILINE | re.DOTALL)
     if not match:
