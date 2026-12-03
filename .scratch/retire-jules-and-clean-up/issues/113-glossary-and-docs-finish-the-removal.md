@@ -1,6 +1,6 @@
 # 113: The glossary and the issue-tracker doc finish the Jules removal
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
