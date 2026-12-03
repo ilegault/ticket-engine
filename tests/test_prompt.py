@@ -14,8 +14,7 @@ import logging
 
 import pytest
 
-from ticket_engine.dispatch import EscalatePRAction, Handoff
-from ticket_engine.live_dispatch import LiveDispatcher
+from ticket_engine.dispatch import Handoff
 from ticket_engine.prompt import (
     _UNATTENDED_RULE,
     assemble_fix_prompt,
@@ -292,16 +291,6 @@ def test_skill_does_not_promise_jules_the_ci_output():
 def test_skill_tells_jules_to_run_every_gate_command_itself():
     skill = load_ticket_skill()
     assert "The engine does not yet send you CI results" in skill
-
-
-def test_dispatcher_pr_escalation_is_documented_as_jules_only():
-    assert EscalatePRAction.__doc__ is not None
-    assert "Jules-only and not wired into live dispatch" in EscalatePRAction.__doc__
-    assert LiveDispatcher.dispatch_escalations_and_stale_claims.__doc__ is not None
-    assert (
-        "Jules-only and not wired into live dispatch"
-        in LiveDispatcher.dispatch_escalations_and_stale_claims.__doc__
-    )
 
 
 # ---------------------------------------------------------------------------

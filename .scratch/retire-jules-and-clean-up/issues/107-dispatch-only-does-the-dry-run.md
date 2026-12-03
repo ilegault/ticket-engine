@@ -1,6 +1,6 @@
 # 107: `dispatch` only does the dry run: the live dispatcher and the Jules adapter are deleted
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Runner:** any
 
@@ -45,10 +45,10 @@ test are real.
 
 ## Acceptance criteria
 
-- [ ] Test `test_no_engine_code_or_test_imports_jules_or_the_live_dispatcher` in `tests/test_cli.py`: reads every `.py` file under `src/ticket_engine/`, `scripts/` and `tests/` and asserts none contains the text `ticket_engine.` + `jules` or `ticket_engine.` + `live_dispatch` (build both strings by concatenation so the test file does not match itself), and that `src/ticket_engine/jules.py` and `src/ticket_engine/live_dispatch.py` do not exist.
-- [ ] Test `test_dispatch_with_tokens_set_still_only_dry_runs` in `tests/test_cli.py`: with `PIPELINE_TOKEN`, `JULES_API_KEY` and `GITHUB_REPOSITORY` set in the environment and `urllib.request.urlopen` patched to raise, `main([<temp repo>])` returns 0, prints the `=== Frontier:` heading, and `urlopen` was never called.
-- [ ] Test `test_dispatch_rejects_the_retired_live_flags` in `tests/test_cli.py`: `main(["--jules-key", "x", <temp repo>])` exits with argparse's usage error (`SystemExit` with code 2).
-- [ ] Existing tests still pass. (no test: CI's full suite)
+- [x] Test `test_no_engine_code_or_test_imports_jules_or_the_live_dispatcher` in `tests/test_cli.py`: reads every `.py` file under `src/ticket_engine/`, `scripts/` and `tests/` and asserts none contains the text `ticket_engine.` + `jules` or `ticket_engine.` + `live_dispatch` (build both strings by concatenation so the test file does not match itself), and that `src/ticket_engine/jules.py` and `src/ticket_engine/live_dispatch.py` do not exist.
+- [x] Test `test_dispatch_with_tokens_set_still_only_dry_runs` in `tests/test_cli.py`: with `PIPELINE_TOKEN`, `JULES_API_KEY` and `GITHUB_REPOSITORY` set in the environment and `urllib.request.urlopen` patched to raise, `main([<temp repo>])` returns 0, prints the `=== Frontier:` heading, and `urlopen` was never called.
+- [x] Test `test_dispatch_rejects_the_retired_live_flags` in `tests/test_cli.py`: `main(["--jules-key", "x", <temp repo>])` exits with argparse's usage error (`SystemExit` with code 2).
+- [x] Existing tests still pass. (no test: CI's full suite)
 
 ## Out of scope
 
@@ -68,3 +68,10 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+### 2026-12-02 — Summary
+
+- Deleted `src/ticket_engine/live_dispatch.py`, `src/ticket_engine/jules.py`, `tests/fixtures/jules/`, `tests/test_live_dispatch.py`, and `tests/test_jules_adapter.py`.
+- Removed `run_live_dispatch_cli`, live-mode imports, `--token`/`--jules-key`/`--repo`/`--paused` flags, and `TICKET_ENGINE_PAUSED` handling from `src/ticket_engine/cli.py`, and updated its docstring so `dispatch` always runs `run_dispatch_dry_run`.
+- Removed `ticket_engine.live_dispatch`/`ticket_engine.jules` imports, live-dispatch-only helpers, and the exact `Deletes tests:` tests from `tests/test_cli.py`, `tests/test_session_states.py`, `tests/test_waiting_sessions.py`, `tests/test_escalation.py`, `tests/test_run_report.py`, `tests/test_prompt.py`, and `tests/test_ticket_quality.py`.
+- Added `test_no_engine_code_or_test_imports_jules_or_the_live_dispatcher`, `test_dispatch_with_tokens_set_still_only_dry_runs`, and `test_dispatch_rejects_the_retired_live_flags` in `tests/test_cli.py` (all 3 observed failing before the change; 124 passed across the 7 touched test files).

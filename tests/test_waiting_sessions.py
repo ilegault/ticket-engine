@@ -22,9 +22,7 @@ report, and the config loader.
 from __future__ import annotations
 
 import datetime
-import json
 import pathlib
-from unittest.mock import MagicMock, patch
 
 from ticket_engine.config import RepoConfig, load_repo_config
 from ticket_engine.dispatch import (
@@ -37,11 +35,8 @@ from ticket_engine.dispatch import (
     StartTicketAction,
     WorldSnapshot,
 )
-from ticket_engine.jules import JulesClient
-from ticket_engine.live_dispatch import LiveDispatcher
 from ticket_engine.parser import Ticket, TicketParser
 from ticket_engine.prompt import load_ticket_skill
-from ticket_engine.run_report import build_run_report
 
 REPO = "owner/Slackbot"
 EFFORT = "purchase-path-and-epif"
@@ -241,192 +236,6 @@ def test_config_file_sets_max_auto_replies(tmp_path):
     (tmp_path / ".ticket-engine.toml").write_text("max_auto_replies = 5\n", encoding="utf-8")
     assert load_repo_config(tmp_path).max_auto_replies == 5
     assert load_repo_config(tmp_path / "missing").max_auto_replies == 2
-
-
-# --- live dispatch --------------------------------------------------------------
-
-
-def fakes(sessions: list[dict], activities: dict[str, list[dict]], paused: str | None = None):
-    github = MagicMock()
-    github.get_default_branch_sha.return_value = "base123sha"
-    github.list_claim_branches.return_value = [f"claim/{EFFORT}/46"]
-    github.get_repo_variable.return_value = paused
-    github.get_file_contents.return_value = {"content": TICKET_TEXT, "sha": "blobsha"}
-    jules = MagicMock()
-    jules.count_recent_sessions.return_value = 3
-    jules.list_sessions.return_value = sessions
-    jules.list_activities.side_effect = lambda name: activities[name]
-    return github, jules
-
-
-def run(github, jules, tickets=None):
-    d = LiveDispatcher(
-        repo=REPO, github_client=github, jules_client=jules, config=RepoConfig(), skill_text="# s"
-    )
-    tks = tickets if tickets is not None else [ticket(status="ready-for-agent")]
-    d.dispatch(tickets=tks)
-    return d, build_run_report(tks, d.last_run)
-
-
-def test_live_dispatch_replies_to_a_waiting_session_and_reports_it():
-    working = waiting_session(None, number=47, state="IN_PROGRESS")
-    working["name"] = "sessions/9047"
-    github, jules = fakes(
-        [waiting_session(None), working], {SESSION: [agent_asks(1)]}
-    )
-    github.list_claim_branches.return_value = [f"claim/{EFFORT}/46", f"claim/{EFFORT}/47"]
-    _, report = run(github, jules, tickets=[ticket(), ticket(47)])
-
-    jules.list_activities.assert_called_once_with(SESSION)
-    jules.send_message.assert_called_once()
-    name, message = jules.send_message.call_args.args
-    assert name == SESSION
-    assert message.startswith(AUTO_REPLY_MARKER)
-    assert (
-        "- 💬 Ticket 46: its Jules session stopped to ask a question; "
-        "the engine told it to proceed unattended (reply 1 of 2)." in report
-    )
-    github.commit_file_change.assert_not_called()
-
-
-def test_live_dispatch_escalates_on_the_claim_branch_then_stops_the_session():
-    acts = [agent_asks(1), engine_replied(2), agent_asks(3), engine_replied(4), agent_asks(5)]
-    github, jules = fakes([waiting_session(None)], {SESSION: acts})
-    _, report = run(github, jules)
-
-    claim = f"claim/{EFFORT}/46"
-    path = f".scratch/{EFFORT}/issues/46-epif-dm.md"
-    github.get_file_contents.assert_any_call(repo=REPO, path=path, ref=claim)
-    commit = github.commit_file_change.call_args.kwargs
-    assert commit["branch"] == claim
-    assert commit["path"] == path
-    assert commit["sha"] == "blobsha"
-    assert "**Status:** blocked" in commit["content"]
-    assert "## Escalation — " in commit["content"]
-    name, message = jules.send_message.call_args.args
-    assert name == SESSION
-    assert message.startswith(STOP_MARKER)
-    assert (
-        f"- ⛔ Ticket 46 escalated: its Jules session kept asking for input after 2 "
-        f"auto-replies. Brief is on `{claim}`. Answer the session in Jules, or rework the "
-        "ticket and delete the claim branch to retry." in report
-    )
-    github.delete_branch.assert_not_called()
-
-
-def test_live_dispatch_opens_an_escalation_issue_when_a_session_is_escalated():
-    acts = [agent_asks(1), engine_replied(2), agent_asks(3), engine_replied(4), agent_asks(5)]
-    github, jules = fakes([waiting_session(None)], {SESSION: acts})
-    github.find_open_issue.return_value = None
-    github.create_issue.return_value = 55
-    run(github, jules)
-
-    claim = f"claim/{EFFORT}/46"
-    github.find_open_issue.assert_called_once_with(
-        REPO, "escalation", f"Escalation: {EFFORT}-46 epif-dm"
-    )
-    github.create_issue.assert_called_once_with(
-        REPO,
-        f"Escalation: {EFFORT}-46 epif-dm",
-        f"@owner\nTicket: {REPO} #46\nLink: https://github.com/{REPO}/tree/{claim}\n"
-        "Reason: kept_asking\n",
-        ["escalation"],
-    )
-
-
-def test_live_dispatch_opens_no_second_issue_when_one_is_already_open():
-    acts = [agent_asks(1), engine_replied(2), agent_asks(3), engine_replied(4), agent_asks(5)]
-    github, jules = fakes([waiting_session(None)], {SESSION: acts})
-    github.find_open_issue.return_value = 55
-    run(github, jules)
-
-    github.find_open_issue.assert_called_once()
-    github.create_issue.assert_not_called()
-
-
-def test_failed_escalation_commit_does_not_stop_the_session():
-    acts = [agent_asks(1), engine_replied(2), agent_asks(3), engine_replied(4), agent_asks(5)]
-    github, jules = fakes([waiting_session(None)], {SESSION: acts})
-    github.commit_file_change.side_effect = OSError("HTTP 409")
-    _, report = run(github, jules)
-
-    jules.send_message.assert_not_called()
-    assert "- ⚠️ Ticket 46: could not escalate its waiting Jules session (HTTP 409)." in report
-
-
-def test_already_escalated_session_is_reported_every_run():
-    acts = [agent_asks(1), engine_replied(2), agent_asks(3), engine_replied(4),
-            agent_asks(5), engine_stopped(6)]
-    github, jules = fakes([waiting_session(None)], {SESSION: acts})
-    _, report = run(github, jules)
-
-    jules.send_message.assert_not_called()
-    github.commit_file_change.assert_not_called()
-    assert (
-        f"- ⛔ Ticket 46 is still escalated: its Jules session is waiting on a question. "
-        f"Brief is on `claim/{EFFORT}/46`." in report
-    )
-
-
-def test_failed_activity_fetch_means_no_reply():
-    github, jules = fakes([waiting_session(None)], {})
-    jules.list_activities.side_effect = OSError("HTTP 500")
-    run(github, jules)
-    jules.send_message.assert_not_called()
-
-
-def test_paused_repo_still_answers_its_waiting_session_but_starts_nothing():
-    github, jules = fakes([waiting_session(None)], {SESSION: [agent_asks(1)]}, paused="true")
-    _, report = run(github, jules, tickets=[ticket(), ticket(48)])
-
-    jules.send_message.assert_called_once()
-    jules.create_session.assert_not_called()
-    github.create_claim_branch.assert_not_called()
-    assert "(reply 1 of 2)" in report
-
-
-# --- Jules adapter contract -------------------------------------------------------
-
-
-def _resp(body: dict | None):
-    r = MagicMock()
-    r.read.return_value = b"" if body is None else json.dumps(body).encode("utf-8")
-    r.__enter__.return_value = r
-    return r
-
-
-def test_send_message_posts_the_prompt_to_the_session():
-    client = JulesClient(api_key="k")
-    with patch("urllib.request.urlopen", return_value=_resp(None)) as op:
-        client.send_message("sessions/9046", "hello")
-    req = op.call_args.args[0]
-    assert req.method == "POST"
-    assert req.full_url == "https://jules.googleapis.com/v1alpha/sessions/9046:sendMessage"
-    assert json.loads(req.data.decode("utf-8")) == {"prompt": "hello"}
-    assert req.headers["X-goog-api-key"] == "k"
-
-
-def test_send_message_accepts_a_bare_session_id():
-    client = JulesClient(api_key="k")
-    with patch("urllib.request.urlopen", return_value=_resp(None)) as op:
-        client.send_message("9046", "hello")
-    assert op.call_args.args[0].full_url.endswith("/v1alpha/sessions/9046:sendMessage")
-
-
-def test_list_activities_follows_page_tokens():
-    client = JulesClient(api_key="k")
-    pages = [
-        _resp({"activities": [agent_asks(1)], "nextPageToken": "p2"}),
-        _resp({"activities": [engine_replied(2)]}),
-    ]
-    with patch("urllib.request.urlopen", side_effect=pages) as op:
-        acts = client.list_activities("sessions/9046")
-    assert acts == [agent_asks(1), engine_replied(2)]
-    urls = [c.args[0].full_url for c in op.call_args_list]
-    assert urls[0] == "https://jules.googleapis.com/v1alpha/sessions/9046/activities?pageSize=100"
-    assert urls[1] == (
-        "https://jules.googleapis.com/v1alpha/sessions/9046/activities?pageSize=100&pageToken=p2"
-    )
 
 
 # --- the skill every worker receives ---------------------------------------------

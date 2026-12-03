@@ -12,7 +12,9 @@ modifications or making live API calls.
 from __future__ import annotations
 
 import pathlib
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+
+import pytest
 
 from ticket_engine.cli import main, run_dispatch_dry_run, run_work_windows
 from ticket_engine.config import load_repo_config
@@ -75,32 +77,6 @@ def test_cli_dry_run_prints_frontier_actions_skipped_and_findings(tmp_path: path
     assert "02: Windows Task" in captured
     assert "Parse findings:" in captured
     assert "04-legacy-task.md" in captured
-
-
-def test_cli_live_dispatch_with_env_tokens(tmp_path: pathlib.Path, monkeypatch, capsys):
-    issues_dir = tmp_path / ".scratch" / "test-effort" / "issues"
-    issues_dir.mkdir(parents=True)
-    (issues_dir / "01-test.md").write_text(
-        """# 01: Test Ticket
-**Status:** ready-for-agent
-**Blocked by:** None
-""",
-        encoding="utf-8",
-    )
-
-    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
-    monkeypatch.setenv("PIPELINE_TOKEN", "mock_pipeline_token")
-    monkeypatch.setenv("JULES_API_KEY", "mock_jules_key")
-
-    with patch("ticket_engine.cli.LiveDispatcher") as mock_disp_cls:
-        mock_disp_instance = MagicMock()
-        mock_disp_instance.dispatch.return_value = []
-        mock_disp_cls.return_value = mock_disp_instance
-
-        exit_code = main([str(tmp_path)])
-        assert exit_code == 0
-        mock_disp_cls.assert_called_once()
-        mock_disp_instance.dispatch.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -271,4 +247,55 @@ def test_dry_run_without_retired_keys_prints_no_retired_key_heading(
 
     out = capsys.readouterr().out
     assert "is retired" not in out
+
+
+def test_no_engine_code_or_test_imports_jules_or_the_live_dispatcher():
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
+    jules_mod = "ticket_engine." + "jules"
+    live_mod = "ticket_engine." + "live_dispatch"
+
+    assert not (repo_root / "src" / "ticket_engine" / "jules.py").exists()
+    assert not (repo_root / "src" / "ticket_engine" / "live_dispatch.py").exists()
+
+    for folder in (
+        repo_root / "src" / "ticket_engine",
+        repo_root / "scripts",
+        repo_root / "tests",
+    ):
+        for py_file in folder.rglob("*.py"):
+            content = py_file.read_text(encoding="utf-8")
+            assert jules_mod not in content, f"{py_file} still references {jules_mod}"
+            assert live_mod not in content, f"{py_file} still references {live_mod}"
+
+
+def test_dispatch_with_tokens_set_still_only_dry_runs(
+    tmp_path: pathlib.Path, monkeypatch, capsys
+):
+    issues_dir = tmp_path / ".scratch" / "test-effort" / "issues"
+    issues_dir.mkdir(parents=True)
+    (issues_dir / "01-test.md").write_text(
+        """# 01: Test Ticket
+**Status:** ready-for-agent
+**Blocked by:** None
+""",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("PIPELINE_TOKEN", "mock_pipeline_token")
+    monkeypatch.setenv("JULES_API_KEY", "mock_jules_key")
+
+    mock_urlopen = MagicMock(side_effect=AssertionError("urlopen must not be called"))
+    monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
+
+    exit_code = main([str(tmp_path)])
+    assert exit_code == 0
+    assert "=== Frontier:" in capsys.readouterr().out
+    mock_urlopen.assert_not_called()
+
+
+def test_dispatch_rejects_the_retired_live_flags(tmp_path: pathlib.Path):
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--jules-key", "x", str(tmp_path)])
+    assert exc_info.value.code == 2
 
