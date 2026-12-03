@@ -1,6 +1,6 @@
 # 118: The cleanup workflow prunes a repo's GitHub side whenever a PR merges
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
