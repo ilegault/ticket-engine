@@ -1,6 +1,6 @@
 # 61: The box checks each repo is ready (token, config, environment) and publishes the ones that are not
 
-**Status:** in-progress
+**Status:** done
 
 **Runner:** any
 
@@ -29,7 +29,7 @@ are pure. `BoxLoop` tests use `make_loop`, `make_github()` (set
 `ticket_engine.box_worker.ensure_repo_env` with a fake returning an `EnvResult`.
 Real `.ticket-engine.toml` files are written into clone folders under `tmp_path`.
 
-- [ ] **The readiness rule is pure.** In `src/ticket_engine/box_core.py` add
+- [x] **The readiness rule is pure.** In `src/ticket_engine/box_core.py` add
   `@dataclass(frozen=True) class RepoFacts` (`cloned: bool`, `token_ok: bool`,
   `has_engine_config: bool`, `env_ok: bool`, `baseline_passed: bool | None = None`)
   and `repo_readiness(facts: RepoFacts) -> NotReadyReason | None`, checking in
@@ -37,7 +37,7 @@ Real `.ticket-engine.toml` files are written into clone folders under `tmp_path`
   `baseline_red` (only when `baseline_passed is False`; None means not checked).
   Test `test_repo_readiness_reports_the_first_failing_check` covers each reason
   with every later check also failing, and the all-ready case.
-- [ ] **The loop gathers the facts each tick.** In `BoxLoop._build_world`, for each
+- [x] **The loop gathers the facts each tick.** In `BoxLoop._build_world`, for each
   entry accepting new work: `cloned` is the outcome of ticket 58's clone step
   (a failed clone now produces a not-ready repo instead of only a warning);
   `token_ok = self.github_client.can_read_variables(entry.repo)`;
@@ -50,19 +50,19 @@ Real `.ticket-engine.toml` files are written into clone folders under `tmp_path`
   `test_repo_the_token_cannot_reach_is_not_ready`,
   `test_failed_environment_makes_the_repo_not_ready`,
   `test_ready_repo_is_claimed_from_as_before`.
-- [ ] **A failed environment is not rebuilt every tick.** The loop records the
+- [x] **A failed environment is not rebuilt every tick.** The loop records the
   failing fingerprint in `box_readiness.json` in `logs_dir`
   (`{"<repo>": {"env_failed_fingerprint": "<hex>"}}`) and does not call
   `ensure_repo_env` again for that repo while `env_fingerprint(...)` still equals
   it. Test `test_env_failure_is_retried_only_when_the_fingerprint_changes`
   (edit `requirements.txt` in the clone between ticks; assert the fake was called
   once, then twice).
-- [ ] **The status issue lists not-ready repos.** `_current_box_status` passes
+- [x] **The status issue lists not-ready repos.** `_current_box_status` passes
   `not_ready=tuple(NotReady(repo, reason) ...)` in repo-list order. Test
   `test_status_body_lists_not_ready_repos` asserts the body sent to
   `update_issue_body` contains `Not ready: o/a (no_engine_config)` and no other
   text from the repo (no paths, no command output).
-- [ ] Existing tests unchanged. Every existing test passes with its assertions as they 
+- [x] Existing tests unchanged. Every existing test passes with its assertions as they 
 are (they use repo_list_fn=None, which skips readiness checks: keep it that way).
 No test is deleted, skipped or weakened. (no test: enforced by the integrity gate's existing checks)
 
@@ -80,3 +80,7 @@ In CI order:
 - Any change to how the dispatcher reads the status (ticket 56 did that).
 
 ## Comments
+
+### 2026-12-03
+- Implemented `RepoFacts` and `repo_readiness` in `src/ticket_engine/box_core.py` (tested by `test_repo_readiness_reports_the_first_failing_check` in `tests/test_box_core.py`).
+- Updated `BoxLoop._build_world` and `BoxLoop._current_box_status` in `src/ticket_engine/box_worker.py` to check clone, token access, `.ticket-engine.toml`, and `ensure_repo_env`, cache failed environment fingerprints in `box_readiness.json`, set `accepting_new=False` on not-ready repos, and publish `not_ready` on the box status issue (tested by `test_repo_without_engine_config_is_not_ready_and_gets_no_claim`, `test_repo_the_token_cannot_reach_is_not_ready`, `test_failed_environment_makes_the_repo_not_ready`, `test_ready_repo_is_claimed_from_as_before`, `test_env_failure_is_retried_only_when_the_fingerprint_changes`, and `test_status_body_lists_not_ready_repos` in `tests/test_box_worker.py`).
