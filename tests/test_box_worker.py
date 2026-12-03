@@ -1865,11 +1865,14 @@ def test_baseline_output_never_reaches_a_github_request_body(
     )
     gh = make_github()
     gh.can_read_variables.return_value = True
-    monkeypatch.setattr(
-        box_worker,
-        "default_command_runner",
-        lambda args, cwd, env, shell: (1, marker),
-    )
+    ran = False
+
+    def fake_runner(args, cwd, env, shell):
+        nonlocal ran
+        ran = True
+        return 1, marker
+
+    monkeypatch.setattr(box_worker, "default_command_runner", fake_runner)
 
     repo_list = [RepoListEntry(repo="org/repo-a", box=True)]
     loop = make_loop(
@@ -1882,6 +1885,8 @@ def test_baseline_output_never_reaches_a_github_request_body(
     )
     loop.tick()
 
+    assert ran is True
+    assert loop._not_ready == (NotReady(repo="org/repo-a", reason=NotReadyReason.baseline_red),)
     for call in gh.mock_calls:
         assert marker not in repr(call)
 
