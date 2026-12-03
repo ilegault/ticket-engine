@@ -1,6 +1,6 @@
 # 108: The dispatch core loses its Jules-only parts
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
