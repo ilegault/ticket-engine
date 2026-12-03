@@ -1,6 +1,6 @@
 # 115: `engine-prune` prunes a repo's GitHub side, as a dry run unless told to apply
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
