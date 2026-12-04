@@ -32,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -50,6 +51,7 @@ from ticket_engine.bootstrap import (
     github_setup,
     run_adopt,
 )
+from ticket_engine.cli import run_dispatch_dry_run
 from ticket_engine.github import GitHubClient
 from ticket_engine.repo_list import RepoListError, parse_repo_list
 
@@ -436,6 +438,7 @@ SETTINGS_OPS = (
     EnableSecretScanningOp,
     EnablePushProtectionOp,
     ActionsPermissionsOp,
+    CreateRulesetOp,
 )
 
 
@@ -498,6 +501,31 @@ def apply_step(
             "-f",
             "allowed_actions=all",
         ]
+    elif isinstance(step, CreateRulesetOp):
+        args = ["api", "-X", "POST", f"repos/{repo}/rulesets", "--input", "-"]
+        payload = {
+            "name": step.name,
+            "target": "branch",
+            "enforcement": "active",
+            "conditions": {
+                "ref_name": {
+                    "include": ["~DEFAULT_BRANCH"],
+                    "exclude": [],
+                }
+            },
+            "rules": [
+                {
+                    "type": "required_status_checks",
+                    "parameters": {
+                        "strict_required_status_checks_policy": False,
+                        "required_status_checks": [
+                            {"context": check} for check in step.required_checks
+                        ],
+                    },
+                }
+            ],
+        }
+        stdin = json.dumps(payload)
     else:
         raise TypeError(f"apply_step called with non-settings step: {step}")
 
@@ -715,12 +743,114 @@ def apply_list_pr(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def wait_adopt(
+    repo: str,
+    adopt_pr_number: int,
+    gh: GhRunner,
+    *,
+    list_pr_number: int | None = None,
+    engine_repo: str = "ilegault/ticket-engine",
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> int:
+    """Wait for the adopt PR to be merged, polling every 60 seconds."""
+    print(f"Merge the adopt PR: https://github.com/{repo}/pull/{adopt_pr_number}")
+    if list_pr_number is not None:
+        print(f"Merge the list PR: https://github.com/{engine_repo}/pull/{list_pr_number}")
+
+    while True:
+        code, out = gh(
+            ["pr", "view", str(adopt_pr_number), "--repo", repo, "--json", "state", "--jq", ".state"]
+        )
+        if code != 0:
+            raise StepFailedError(StepKind.wait_adopt.value, _last_line(out))
+
+        state = out.strip().upper()
+        if state == "MERGED":
+            return 0
+        if state == "CLOSED":
+            print("adopt PR closed without merging")
+            return 1
+
+        try:
+            sleep_fn(60)
+        except KeyboardInterrupt:
+            print(f"Stopped. Re-run add-repo {repo} to continue.")
+            return 130
+
+
+def apply_dry_run(repo: str, gh: GhRunner) -> int:
+    """Clone the target repo into a temporary folder and run dispatch dry run."""
+    tmp_dir = tempfile.mkdtemp()
+    try:
+        name = repo.split("/")[-1]
+        clone = pathlib.Path(tmp_dir) / name
+
+        code, out = gh(["repo", "clone", repo, str(clone)])
+        if code != 0:
+            raise StepFailedError(StepKind.dry_run.value, _last_line(out))
+
+        dry_code = run_dispatch_dry_run(str(clone))
+        if dry_code != 0:
+            print("dispatcher dry run reported problems (see above)")
+            return 1
+        return 0
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _print_still_for_you(
+    *,
+    list_pr_number: int | None,
+    engine_repo: str,
+    no_box: bool,
+) -> None:
+    items: list[str] = []
+    if list_pr_number is not None:
+        items.append(f"merge the list PR: https://github.com/{engine_repo}/pull/{list_pr_number}")
+    if not no_box:
+        items.append("add the repo to the box's token (https://github.com/settings/personal-access-tokens)")
+
+    if items:
+        print("Still for you:")
+        for item in items:
+            print(f"- {item}")
+
+
+def apply_jules_script(
+    repo: str,
+    config_content: str | None,
+    *,
+    no_jules: bool = False,
+    no_box: bool = False,
+    list_pr_number: int | None = None,
+    engine_repo: str = "ilegault/ticket-engine",
+) -> int:
+    """No-op for StepKind.jules_script (ADR 0015); prints closing manual steps."""
+    _print_still_for_you(
+        list_pr_number=list_pr_number,
+        engine_repo=engine_repo,
+        no_box=no_box,
+    )
+    return 0
+
+
+def _lookup_pr_number(gh: GhRunner, repo: str, head: str) -> int | None:
+    code, out = gh(
+        ["pr", "list", "--repo", repo, "--head", head, "--state", "all", "--json", "number", "--jq", ".[0].number"]
+    )
+    if code != 0:
+        return None
+    text = out.strip()
+    return int(text) if text and text.isdigit() else None
+
+
 def main(
     argv: list[str] | None = None,
     *,
     gh: GhRunner | None = None,
     probe: GitHubClient | None = None,
     git: GitRunner | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> int:
     """CLI entry point for add-repo."""
     parser = argparse.ArgumentParser(
@@ -785,7 +915,14 @@ def main(
             print(f"secrets file has no {step.name}")
             return 2
 
-    for i, step in enumerate(plan.steps):
+    adopt_pr_number = facts.adopt_pr_number
+    list_pr_number = facts.list_pr_number
+    config_content = facts.config_content
+    list_pr_created = False
+    printed_summary = False
+    repo_name = args.repo.split("/")[-1]
+
+    for step in plan.steps:
         if isinstance(step, SETTINGS_OPS):
             try:
                 apply_step(step, args.repo, runner, secrets)
@@ -831,14 +968,68 @@ def main(
                 )
                 if code != 0:
                     return code
+                list_pr_created = True
             except StepFailedError as exc:
                 print(f"step failed: {exc.kind}: {exc.message}")
                 return 1
-        else:
-            remaining_steps = plan.steps[i:]
-            kinds = ", ".join(step_kind(s) for s in remaining_steps)
-            print(f"not implemented yet: {kinds}")
-            return 1
+        elif step == StepKind.wait_adopt:
+            if adopt_pr_number is None:
+                adopt_pr_number = _lookup_pr_number(runner, args.repo, "engine/add-repo")
+            if adopt_pr_number is None:
+                print("step failed: wait_adopt: adopt PR not found")
+                return 1
+            if list_pr_number is None and (facts.list_pr_open or list_pr_created):
+                list_pr_number = _lookup_pr_number(runner, args.engine_repo, f"engine/add-{repo_name}")
+            try:
+                code = wait_adopt(
+                    args.repo,
+                    adopt_pr_number=adopt_pr_number,
+                    gh=runner,
+                    list_pr_number=list_pr_number,
+                    engine_repo=args.engine_repo,
+                    sleep_fn=sleep_fn,
+                )
+                if code != 0:
+                    return code
+            except StepFailedError as exc:
+                print(f"step failed: {exc.kind}: {exc.message}")
+                return 1
+            if config_content is None:
+                c_code, c_out = runner(
+                    ["api", f"repos/{args.repo}/contents/.ticket-engine.toml", "-H", "Accept: application/vnd.github.raw"],
+                    None,
+                )
+                if c_code == 0 and c_out:
+                    config_content = c_out
+        elif step == StepKind.dry_run:
+            try:
+                code = apply_dry_run(args.repo, gh=runner)
+                if code != 0:
+                    return code
+            except StepFailedError as exc:
+                print(f"step failed: {exc.kind}: {exc.message}")
+                return 1
+        elif step == StepKind.jules_script:
+            if list_pr_number is None and (facts.list_pr_open or list_pr_created):
+                list_pr_number = _lookup_pr_number(runner, args.engine_repo, f"engine/add-{repo_name}")
+            apply_jules_script(
+                repo=args.repo,
+                config_content=config_content,
+                no_jules=args.no_jules,
+                no_box=args.no_box,
+                list_pr_number=list_pr_number,
+                engine_repo=args.engine_repo,
+            )
+            printed_summary = True
+
+    if not printed_summary:
+        if list_pr_number is None and (facts.list_pr_open or list_pr_created):
+            list_pr_number = _lookup_pr_number(runner, args.engine_repo, f"engine/add-{repo_name}")
+        _print_still_for_you(
+            list_pr_number=list_pr_number,
+            engine_repo=args.engine_repo,
+            no_box=args.no_box,
+        )
 
     return 0
 

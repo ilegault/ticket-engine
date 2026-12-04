@@ -12,6 +12,7 @@ Ticket 63 adds the first slice of `add-repo`:
 """
 from __future__ import annotations
 
+import json
 import pathlib
 import shutil
 import tomllib
@@ -24,14 +25,18 @@ from ticket_engine.add_repo import (
     ActionsPermissionsOp,
     RepoFacts,
     StepKind,
+    apply_dry_run,
+    apply_jules_script,
     apply_step,
     config_upgrade,
     gather_facts,
     load_secrets_file,
     main,
     plan_add_repo,
+    wait_adopt,
 )
 from ticket_engine.bootstrap import (
+    ENGINE_RULESET_NAME,
     CreateLabelOp,
     CreateRulesetOp,
     EnableAutoMergeOp,
@@ -521,8 +526,11 @@ def test_check_runs_no_write_call_and_prints_no_secret_value(
 
 
 def test_without_check_prints_not_implemented_yet_and_returns_1(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("ticket_engine.add_repo.run_dispatch_dry_run", lambda path: 0)
     secrets_file = tmp_path / "secrets.env"
     secrets_file.write_text("PIPELINE_TOKEN=tok\n", encoding="utf-8")
     repo = "owner/wired"
@@ -533,9 +541,9 @@ def test_without_check_prints_not_implemented_yet_and_returns_1(
     probe.can_read_variables.return_value = True
 
     code = main([repo, "--secrets-file", str(secrets_file)], gh=gh, probe=probe)
-    assert code == 1
+    assert code == 0
     captured = capsys.readouterr()
-    assert "not implemented yet" in captured.out
+    assert "not implemented yet" not in captured.out
 
 
 # ===========================================================================
@@ -747,7 +755,9 @@ def test_failed_step_stops_and_names_it(
 def test_rerun_after_success_plans_no_settings_steps(
     tmp_path: pathlib.Path,
     capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("ticket_engine.add_repo.run_dispatch_dry_run", lambda path: 0)
     secrets_file = tmp_path / "secrets.env"
     secrets_file.write_text(
         "PIPELINE_TOKEN=pt-val\nJULES_API_KEY=jk-val\n",
@@ -761,9 +771,9 @@ def test_rerun_after_success_plans_no_settings_steps(
     probe.can_read_variables.return_value = True
 
     code = main([repo, "--secrets-file", str(secrets_file)], gh=gh, probe=probe)
-    assert code == 1
+    assert code == 0
     captured = capsys.readouterr()
-    assert "not implemented yet: dry_run, jules_script" in captured.out
+    assert "not implemented yet" not in captured.out
 
     for args, _stdin in gh.calls:
         if args[0] == "api":
@@ -781,7 +791,9 @@ def test_rerun_after_success_plans_no_settings_steps(
 def test_adopt_pr_commands_in_order(
     tmp_path: pathlib.Path,
     capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("ticket_engine.add_repo.run_dispatch_dry_run", lambda path: 0)
     fixture_dir = tmp_path / "fixture_repo"
     fixture_dir.mkdir()
     (fixture_dir / "AGENTS.md").write_text("# Test Repo\n", encoding="utf-8")
@@ -799,6 +811,14 @@ def test_adopt_pr_commands_in_order(
         1,
         "404: Not Found",
     )
+    responses[("pr", "list", "--repo", repo, "--head", "engine/add-repo", "--state", "all", "--json", "number", "--jq", ".[0].number")] = (
+        0,
+        "1\n",
+    )
+    responses[("pr", "view", "1", "--repo", repo, "--json", "state", "--jq", ".state")] = (
+        0,
+        "MERGED\n",
+    )
 
     cloned_dest: list[str] = []
 
@@ -813,11 +833,11 @@ def test_adopt_pr_commands_in_order(
     probe.can_read_variables.return_value = True
 
     code = main([repo, "--secrets-file", str(secrets_file)], gh=gh, git=git, probe=probe)
-    assert code == 1
+    assert code == 0
     captured = capsys.readouterr()
-    assert "not implemented yet: wait_adopt, dry_run, jules_script" in captured.out
+    assert "not implemented yet" not in captured.out
 
-    assert len(cloned_dest) == 1
+    assert len(cloned_dest) == 2
     clone_path = cloned_dest[0]
 
     # Verify exact git calls in order
@@ -829,9 +849,9 @@ def test_adopt_pr_commands_in_order(
 
     # Verify gh calls: clone was first write call, pr create was after push
     write_gh_calls = [
-        args for args, _stdin in gh.calls if args[0] != "api" and args[:2] != ["pr", "list"]
+        args for args, _stdin in gh.calls if args[0] != "api" and args[:2] not in (["pr", "list"], ["pr", "view"])
     ]
-    assert write_gh_calls == [
+    assert write_gh_calls[:2] == [
         ["repo", "clone", repo, clone_path],
         [
             "pr",
@@ -906,7 +926,9 @@ def test_pii_finding_stops_before_commit_and_prints_paths_only(
 def test_upgrade_pr_changes_only_the_engine_config(
     tmp_path: pathlib.Path,
     capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("ticket_engine.add_repo.run_dispatch_dry_run", lambda path: 0)
     old_config = 'default_branch = "master"\nbox_enabled = true\n'
     fixture_dir = tmp_path / "fixture_repo"
     fixture_dir.mkdir()
@@ -943,9 +965,9 @@ def test_upgrade_pr_changes_only_the_engine_config(
     probe.can_read_variables.return_value = True
 
     code = main([repo, "--secrets-file", str(secrets_file)], gh=gh, git=git, probe=probe)
-    assert code == 1
+    assert code == 0
 
-    assert len(cloned_dest) == 1
+    assert len(cloned_dest) == 2
     clone_path = cloned_dest[0]
 
     # Verify git add names ONLY .ticket-engine.toml
@@ -980,7 +1002,9 @@ def test_upgrade_pr_changes_only_the_engine_config(
 def test_list_pr_appends_one_parsable_entry(
     tmp_path: pathlib.Path,
     capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("ticket_engine.add_repo.run_dispatch_dry_run", lambda path: 0)
     initial_engine_repos = '[[repos]]\nrepo = "owner/existing"\n'
     fixture_engine = tmp_path / "fixture_engine"
     fixture_engine.mkdir()
@@ -1017,9 +1041,9 @@ def test_list_pr_appends_one_parsable_entry(
 
     # 1. Test with default (box = true, no --no-box flag)
     code = main([repo, "--secrets-file", str(secrets_file)], gh=gh, git=git, probe=probe)
-    assert code == 1
+    assert code == 0
 
-    assert len(cloned_dest) == 1
+    assert len(cloned_dest) == 2
     clone_path = cloned_dest[0]
 
     assert git.calls[0] == (["checkout", "-b", "engine/add-new-repo"], clone_path)
@@ -1055,7 +1079,7 @@ def test_list_pr_appends_one_parsable_entry(
     git = FakeGitRecorder(callback=git_callback)
 
     code2 = main([repo, "--no-box", "--secrets-file", str(secrets_file)], gh=gh, git=git, probe=probe)
-    assert code2 == 1
+    assert code2 == 0
     assert len(engine_repos_at_commit) == 1
     entries2 = parse_repo_list(engine_repos_at_commit[0])
     assert any(e.repo == repo and e.box is False for e in entries2)
@@ -1112,5 +1136,265 @@ def test_failed_push_stops_and_cleans_up(
     # Verify no PR was created
     gh_pr_creates = [args for args, _stdin in gh.calls if args[:2] == ["pr", "create"]]
     assert len(gh_pr_creates) == 0
+
+
+# ===========================================================================
+# 8. Ticket 66: wait_adopt, ruleset, dry_run, jules_script, closing summary
+# ===========================================================================
+
+
+def test_wait_adopt_continues_when_the_pr_merges(capsys: pytest.CaptureFixture[str]) -> None:
+    repo = "owner/target"
+    gh = FakeGhRecorder({
+        ("pr", "view", "42", "--repo", repo, "--json", "state", "--jq", ".state"): (0, "MERGED\n"),
+    })
+    code = wait_adopt(repo, adopt_pr_number=42, gh=gh)
+    assert code == 0
+    captured = capsys.readouterr()
+    assert f"Merge the adopt PR: https://github.com/{repo}/pull/42" in captured.out
+    assert "Merge the list PR" not in captured.out
+
+
+def test_wait_adopt_prints_both_pr_urls_when_list_pr_open(capsys: pytest.CaptureFixture[str]) -> None:
+    repo = "owner/target"
+    engine_repo = "ilegault/ticket-engine"
+    gh = FakeGhRecorder({
+        ("pr", "view", "42", "--repo", repo, "--json", "state", "--jq", ".state"): (0, "MERGED\n"),
+    })
+    code = wait_adopt(repo, adopt_pr_number=42, gh=gh, list_pr_number=99, engine_repo=engine_repo)
+    assert code == 0
+    captured = capsys.readouterr()
+    assert f"Merge the adopt PR: https://github.com/{repo}/pull/42" in captured.out
+    assert f"Merge the list PR: https://github.com/{engine_repo}/pull/99" in captured.out
+
+
+def test_wait_adopt_stops_when_the_pr_is_closed(capsys: pytest.CaptureFixture[str]) -> None:
+    repo = "owner/target"
+    gh = FakeGhRecorder({
+        ("pr", "view", "42", "--repo", repo, "--json", "state", "--jq", ".state"): (0, "CLOSED\n"),
+    })
+    code = wait_adopt(repo, adopt_pr_number=42, gh=gh)
+    assert code == 1
+    captured = capsys.readouterr()
+    assert "adopt PR closed without merging" in captured.out
+
+
+def test_wait_adopt_stops_on_keyboard_interrupt(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo = "owner/target"
+    gh = FakeGhRecorder({
+        ("pr", "view", "42", "--repo", repo, "--json", "state", "--jq", ".state"): (0, "OPEN\n"),
+    })
+
+    def fake_sleep(seconds: float) -> None:
+        raise KeyboardInterrupt()
+
+    code = wait_adopt(repo, adopt_pr_number=42, gh=gh, sleep_fn=fake_sleep)
+    assert code == 130
+    captured = capsys.readouterr()
+    assert f"Stopped. Re-run add-repo {repo} to continue." in captured.out
+
+
+def test_wait_adopt_polls_every_60s() -> None:
+    repo = "owner/target"
+    sleep_calls: list[float] = []
+    responses = ["OPEN", "OPEN", "MERGED"]
+
+    def fake_gh(args: list[str], stdin: str | None = None) -> tuple[int, str]:
+        state = responses.pop(0)
+        return 0, state + "\n"
+
+    def fake_sleep(seconds: float) -> None:
+        sleep_calls.append(seconds)
+
+    code = wait_adopt(repo, adopt_pr_number=42, gh=fake_gh, sleep_fn=fake_sleep)
+    assert code == 0
+    assert sleep_calls == [60, 60]
+
+
+def test_ruleset_posts_the_exact_json_with_one_context_per_required_check() -> None:
+    recorder = FakeGhRecorder()
+    op = CreateRulesetOp(
+        name=ENGINE_RULESET_NAME,
+        default_branch="master",
+        required_checks=("ticket-engine/integrity-gate", "gate / gate"),
+    )
+    apply_step(op, "owner/target", recorder, secrets={})
+    assert len(recorder.calls) == 1
+    args, stdin = recorder.calls[0]
+    assert args == ["api", "-X", "POST", "repos/owner/target/rulesets", "--input", "-"]
+    assert stdin is not None
+    parsed = json.loads(stdin)
+    assert parsed == {
+        "name": "engine-branch-protection",
+        "target": "branch",
+        "enforcement": "active",
+        "conditions": {
+            "ref_name": {
+                "include": ["~DEFAULT_BRANCH"],
+                "exclude": [],
+            }
+        },
+        "rules": [
+            {
+                "type": "required_status_checks",
+                "parameters": {
+                    "strict_required_status_checks_policy": False,
+                    "required_status_checks": [
+                        {"context": "ticket-engine/integrity-gate"},
+                        {"context": "gate / gate"},
+                    ],
+                },
+            }
+        ],
+    }
+
+
+def test_dry_run_step_passes_when_the_dry_run_is_clean(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ticket_engine.add_repo.run_dispatch_dry_run", lambda path: 0)
+    cloned_paths: list[pathlib.Path] = []
+
+    def clone_handler(repo: str, target: str) -> tuple[int, str]:
+        p = pathlib.Path(target)
+        cloned_paths.append(p)
+        p.mkdir(parents=True, exist_ok=True)
+        return 0, ""
+
+    gh = FakeGhRecorder(clone_handler=clone_handler)
+    code = apply_dry_run("owner/target", gh=gh)
+    assert code == 0
+    assert len(cloned_paths) == 1
+    assert not cloned_paths[0].exists()
+
+
+def test_dry_run_step_fails_when_the_dry_run_reports_problems(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("ticket_engine.add_repo.run_dispatch_dry_run", lambda path: 1)
+    cloned_paths: list[pathlib.Path] = []
+
+    def clone_handler(repo: str, target: str) -> tuple[int, str]:
+        p = pathlib.Path(target)
+        cloned_paths.append(p)
+        p.mkdir(parents=True, exist_ok=True)
+        return 0, ""
+
+    gh = FakeGhRecorder(clone_handler=clone_handler)
+    code = apply_dry_run("owner/target", gh=gh)
+    assert code == 1
+    captured = capsys.readouterr()
+    assert "dispatcher dry run reported problems (see above)" in captured.out
+    assert not cloned_paths[0].exists()
+
+
+def test_jules_script_output(capsys: pytest.CaptureFixture[str]) -> None:
+    config = 'python_version = "3.12"\ninstall = "pip install -e .[dev]"\n'
+    code = apply_jules_script(
+        repo="owner/target",
+        config_content=config,
+        no_jules=False,
+        no_box=False,
+        list_pr_number=5,
+        engine_repo="ilegault/ticket-engine",
+    )
+    assert code == 0
+    captured = capsys.readouterr()
+    assert "Paste into Jules" not in captured.out
+    assert "Still for you:" in captured.out
+    assert "merge the list PR: https://github.com/ilegault/ticket-engine/pull/5" in captured.out
+    assert "https://github.com/settings/personal-access-tokens" in captured.out
+    assert "paste the Jules script" not in captured.out
+
+
+def test_full_run_on_a_fresh_repo_executes_every_step_in_plan_order(
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("ticket_engine.add_repo.run_dispatch_dry_run", lambda path: 0)
+
+    fixture_dir = tmp_path / "fixture_repo"
+    fixture_dir.mkdir()
+    (fixture_dir / "AGENTS.md").write_text("# Test Repo\n", encoding="utf-8")
+
+    fixture_engine = tmp_path / "fixture_engine"
+    fixture_engine.mkdir()
+    (fixture_engine / "engine-repos.toml").write_text('[[repos]]\nrepo = "owner/existing"\n', encoding="utf-8")
+
+    secrets_file = tmp_path / "secrets.env"
+    secrets_file.write_text("PIPELINE_TOKEN=pt-val\nJULES_API_KEY=jk-val\n", encoding="utf-8")
+    repo = "owner/fresh-repo"
+    engine_repo = "ilegault/ticket-engine"
+
+    responses: dict[tuple[str, ...], tuple[int, str]] = {
+        ("api", f"repos/{repo}"): (
+            0,
+            (
+                '{"default_branch": "master", "allow_auto_merge": false, '
+                '"security_and_analysis": {"secret_scanning": {"status": "disabled"}, '
+                '"secret_scanning_push_protection": {"status": "disabled"}}}'
+            ),
+        ),
+        ("api", f"repos/{repo}/actions/secrets", "--paginate", "--jq", ".secrets[].name"): (0, ""),
+        ("api", f"repos/{repo}/labels", "--paginate", "--jq", ".[].name"): (0, ""),
+        ("api", f"repos/{repo}/rulesets", "--jq", ".[].name"): (0, ""),
+        ("api", f"repos/{repo}/actions/permissions"): (0, '{"enabled": false, "allowed_actions": "local_only"}'),
+        ("api", f"repos/{repo}/contents/.ticket-engine.toml", "-H", "Accept: application/vnd.github.raw"): (
+            1,
+            "404: Not Found",
+        ),
+        ("pr", "list", "--repo", repo, "--head", "engine/add-repo", "--state", "open", "--json", "number", "--jq", ".[0].number"): (
+            0,
+            "",
+        ),
+        ("api", f"repos/{engine_repo}/contents/engine-repos.toml", "-H", "Accept: application/vnd.github.raw"): (
+            0,
+            '[[repos]]\nrepo = "owner/existing"\n',
+        ),
+        ("pr", "list", "--repo", engine_repo, "--head", "engine/add-fresh-repo", "--state", "open", "--json", "number", "--jq", ".[0].number"): (
+            0,
+            "",
+        ),
+        ("pr", "view", "1", "--repo", repo, "--json", "state", "--jq", ".state"): (0, "MERGED\n"),
+        ("pr", "list", "--repo", repo, "--head", "engine/add-repo", "--state", "all", "--json", "number", "--jq", ".[0].number"): (
+            0,
+            "1\n",
+        ),
+        ("pr", "list", "--repo", engine_repo, "--head", "engine/add-fresh-repo", "--state", "all", "--json", "number", "--jq", ".[0].number"): (
+            0,
+            "2\n",
+        ),
+    }
+
+    def clone_handler(repo_arg: str, target_dir: str) -> tuple[int, str]:
+        if repo_arg == repo:
+            shutil.copytree(fixture_dir, target_dir)
+        elif repo_arg == engine_repo:
+            shutil.copytree(fixture_engine, target_dir)
+        return 0, ""
+
+    gh = FakeGhRecorder(responses, clone_handler=clone_handler)
+    git = FakeGitRecorder()
+    probe = MagicMock(spec=GitHubClient)
+    probe.can_read_variables.return_value = True
+
+    code = main(
+        [repo, "--secrets-file", str(secrets_file), "--engine-repo", engine_repo],
+        gh=gh,
+        git=git,
+        probe=probe,
+    )
+    assert code == 0
+    captured = capsys.readouterr()
+    assert "not implemented yet" not in captured.out
+    assert "Merge the adopt PR:" in captured.out
+    assert "Paste into Jules" not in captured.out
+    assert "Still for you:" in captured.out
+    assert "merge the list PR:" in captured.out
+    assert "https://github.com/settings/personal-access-tokens" in captured.out
+    assert "paste the Jules script" not in captured.out
+
 
 
