@@ -35,10 +35,11 @@ import tempfile
 import time
 import tomllib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 from ticket_engine.bootstrap import (
+    _GATE_CHECK_CONTEXT,
     _INTEGRITY_CHECK_CONTEXT,
     ENGINE_RULESET_NAME,
     CreateLabelOp,
@@ -131,6 +132,7 @@ class RepoFacts:
     pipeline_token_ok: bool
     adopt_pr_number: int | None = None
     list_pr_number: int | None = None
+    workflow_files: list[str] = field(default_factory=list)
 
 
 def gather_facts(
@@ -217,6 +219,13 @@ def gather_facts(
     # Token probe
     pipeline_token_ok = probe.can_read_variables(repo)
 
+    # 10. Workflow files
+    code, out = gh(["api", f"repos/{repo}/contents/.github/workflows", "--jq", ".[].name"])
+    if code != 0:
+        workflow_files: list[str] = []
+    else:
+        workflow_files = [line.strip() for line in out.splitlines() if line.strip()]
+
     return RepoFacts(
         repo=repo,
         default_branch=default_branch,
@@ -235,6 +244,7 @@ def gather_facts(
         pipeline_token_ok=pipeline_token_ok,
         adopt_pr_number=adopt_pr_number,
         list_pr_number=list_pr_number,
+        workflow_files=workflow_files,
     )
 
 
@@ -388,7 +398,7 @@ def plan_add_repo(facts: RepoFacts, no_jules: bool) -> AddRepoPlan:
             CreateRulesetOp(
                 name=ENGINE_RULESET_NAME,
                 default_branch=facts.default_branch,
-                required_checks=(_INTEGRITY_CHECK_CONTEXT,),
+                required_checks=(_INTEGRITY_CHECK_CONTEXT, _GATE_CHECK_CONTEXT),
             )
         )
 
@@ -896,6 +906,10 @@ def main(
         if plan.blocked is not None:
             print(plan.blocked)
             return 1
+
+        for wf in facts.workflow_files:
+            if wf not in ("gate.yml", "integrity.yml", "dispatch.yml"):
+                print(f"warning: workflow {wf} is not part of the gate; it can never be a required check")
 
         if all(isinstance(s, StepKind) and s in (StepKind.dry_run, StepKind.jules_script) for s in plan.steps):
             print(f"Nothing to do: {args.repo} is fully wired.")

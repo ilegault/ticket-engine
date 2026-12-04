@@ -346,6 +346,7 @@ def test_adopt_second_run_preserves_planner_instructions_idempotency():
         engine_config_content=written1.get(".ticket-engine.toml"),
         dispatch_workflow_content=written1.get(".github/workflows/dispatch.yml"),
         integrity_workflow_content=written1.get(".github/workflows/integrity.yml"),
+        gate_workflow_content=written1.get(".github/workflows/gate.yml"),
         ticket_template_content=written1.get(".github/ISSUE_TEMPLATE/ticket.md"),
         agents_md_content=written1.get("AGENTS.md"),
         tests_first_content=written1.get("scripts/check_tests_first.py", _ENGINE_TESTS_FIRST),
@@ -388,3 +389,13 @@ def test_engine_issue_tracker_doc_uses_only_valid_status_words():
     table = doc[doc.index("## Status vocabulary"):doc.index("## Working the frontier")]
     listed = {line.split("`")[1] for line in table.splitlines() if line.startswith("| `")}
     assert listed == set(VALID_STATUSES)
+
+
+def test_new_writes_the_gate_caller_workflow():
+    from ticket_engine.bootstrap import caller_gate_workflow
+
+    result = new(_new_input(engine_version="v1"))
+    content = _written(result, ".github/workflows/gate.yml")
+    assert content == caller_gate_workflow("v1")
+    assert "jobs:\n  gate:\n" in content
+    assert "ilegault/ticket-engine/.github/workflows/gate.yml@v1" in content

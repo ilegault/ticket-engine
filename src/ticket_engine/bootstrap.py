@@ -319,6 +319,23 @@ def caller_integrity_workflow(engine_version: str) -> str:
     )
 
 
+def caller_gate_workflow(engine_version: str) -> str:
+    """Caller workflow that a target repo adds to invoke the engine's reusable gate workflow."""
+    return (
+        "name: Gate\n"
+        "\n"
+        "on:\n"
+        "  pull_request:\n"
+        "    branches: [master, main]\n"
+        "  push:\n"
+        "    branches: [master, main]\n"
+        "\n"
+        "jobs:\n"
+        "  gate:\n"
+        f"    uses: ilegault/ticket-engine/.github/workflows/gate.yml@{engine_version}\n"
+    )
+
+
 # ---------------------------------------------------------------------------
 # New-mode skeleton templates
 # ---------------------------------------------------------------------------
@@ -482,6 +499,7 @@ class AdoptInput:
     public_files: dict[str, str]           # rel-path -> content for PII scan
     repo_name: str = ""                    # used to render planner instructions
     planner_instructions_content: str | None = None  # existing .agents/planner/INSTRUCTIONS.md
+    gate_workflow_content: str | None = None  # existing .github/workflows/gate.yml or None
 
 
 @dataclass
@@ -645,6 +663,12 @@ def adopt(inp: AdoptInput) -> AdoptResult:
         inp.integrity_workflow_content,
         result,
     )
+    _handle_template_file(
+        ".github/workflows/gate.yml",
+        caller_gate_workflow(inp.engine_version),
+        inp.gate_workflow_content,
+        result,
+    )
 
     # --- Criterion 3c: ticket template ---
     _handle_template_file(
@@ -766,6 +790,9 @@ def run_adopt(
         integrity_workflow_content=_read_optional(
             repo / ".github" / "workflows" / "integrity.yml"
         ),
+        gate_workflow_content=_read_optional(
+            repo / ".github" / "workflows" / "gate.yml"
+        ),
         ticket_template_content=_read_optional(
             repo / ".github" / "ISSUE_TEMPLATE" / "ticket.md"
         ),
@@ -847,6 +874,10 @@ def new(inp: NewInput) -> NewResult:
     result.writes.append(FileWrite(
         path=".github/workflows/integrity.yml",
         content=caller_integrity_workflow(inp.engine_version),
+    ))
+    result.writes.append(FileWrite(
+        path=".github/workflows/gate.yml",
+        content=caller_gate_workflow(inp.engine_version),
     ))
 
     # Ticket template
@@ -940,6 +971,7 @@ _REQUIRED_LABELS: tuple[dict, ...] = (
 
 ENGINE_RULESET_NAME = "engine-branch-protection"
 _INTEGRITY_CHECK_CONTEXT = "ticket-engine/integrity-gate"
+_GATE_CHECK_CONTEXT = "gate / gate"
 
 
 @dataclass(frozen=True)

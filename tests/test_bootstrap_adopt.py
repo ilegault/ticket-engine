@@ -431,6 +431,7 @@ def test_second_run_changes_nothing():
         engine_config_content=written1.get(".ticket-engine.toml", ENGINE_CONFIG_TEMPLATE),
         dispatch_workflow_content=written1.get(".github/workflows/dispatch.yml"),
         integrity_workflow_content=written1.get(".github/workflows/integrity.yml"),
+        gate_workflow_content=written1.get(".github/workflows/gate.yml"),
         ticket_template_content=written1.get(".github/ISSUE_TEMPLATE/ticket.md"),
         agents_md_content=agents_md_after,
         tests_first_content=written1.get("scripts/check_tests_first.py", _ENGINE_TESTS_FIRST_CONTENT),
@@ -622,3 +623,41 @@ def test_second_run_on_slackbot_fixture_changes_nothing(tmp_path):
     result2 = run_adopt(repo, **kwargs)
     assert result2.writes == [], f"Second run wrote: {[w.path for w in result2.writes]}"
     assert result2.diffs == []
+
+
+def test_adopt_writes_the_gate_caller_workflow():
+    from ticket_engine.bootstrap import caller_gate_workflow
+
+    result = adopt(_base_input(engine_version="v1"))
+    written = {w.path: w.content for w in result.writes}
+    assert ".github/workflows/gate.yml" in written
+    content = written[".github/workflows/gate.yml"]
+    assert content == caller_gate_workflow("v1")
+    assert "jobs:\n  gate:\n" in content
+    assert "ilegault/ticket-engine/.github/workflows/gate.yml@v1" in content
+
+
+def test_adopt_adds_the_gate_caller_to_an_already_adopted_repo():
+    from ticket_engine.bootstrap import (
+        AGENTS_MD_IMPLEMENTATION_SECTION,
+        AGENTS_MD_ROLES_SECTION,
+        ENGINE_CONFIG_TEMPLATE,
+        TICKET_TEMPLATE,
+        caller_dispatch_workflow,
+        caller_gate_workflow,
+        caller_integrity_workflow,
+    )
+
+    inp = _base_input(
+        engine_version="v1",
+        tests_first_content=_ENGINE_TESTS_FIRST_CONTENT,
+        agents_md_content=AGENTS_MD_IMPLEMENTATION_SECTION + "\n" + AGENTS_MD_ROLES_SECTION,
+        engine_config_content=ENGINE_CONFIG_TEMPLATE,
+        dispatch_workflow_content=caller_dispatch_workflow("v1"),
+        integrity_workflow_content=caller_integrity_workflow("v1"),
+        ticket_template_content=TICKET_TEMPLATE,
+    )
+    result = adopt(inp)
+    assert [w.path for w in result.writes] == [".github/workflows/gate.yml"]
+    assert result.writes[0].content == caller_gate_workflow("v1")
+    assert result.diffs == []
