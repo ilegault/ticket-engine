@@ -1,6 +1,6 @@
 # 84: `add-repo` adopts the gate: caller workflow, two required checks, and a warning for other workflows
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
