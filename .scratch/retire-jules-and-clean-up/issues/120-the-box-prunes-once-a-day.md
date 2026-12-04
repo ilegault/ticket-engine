@@ -1,6 +1,6 @@
 # 120: The box prunes each listed repo once a day
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
