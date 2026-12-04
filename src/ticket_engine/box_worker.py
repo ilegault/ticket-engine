@@ -160,8 +160,6 @@ from ticket_engine.repo_env import (
 from ticket_engine.repo_list import RepoListEntry, fetch_repo_list
 from ticket_engine.sonnet import SonnetDriver
 
-_real_default_command_runner = default_command_runner
-
 logger = logging.getLogger(__name__)
 
 _LEDGER_FILENAME = "box_ledger.json"
@@ -415,6 +413,9 @@ class BoxLoop:
         )
         sha = head_out.strip() if rc == 0 else ""
         if not sha:
+            logger.warning(
+                "could not read HEAD for %s (git exit %s); baseline not run", entry.repo, rc
+            )
             return None
 
         cached = self._get_baseline(entry.repo)
@@ -428,7 +429,6 @@ class BoxLoop:
 
         cmd_env = {**env_vars(paths, os.environ.get("PATH", "")), **repo_config.test_env}
         timeout_seconds = self.config.baseline_timeout_minutes * 60
-        runner = default_command_runner
 
         def _baseline_runner(
             args: list[str] | str,
@@ -436,9 +436,9 @@ class BoxLoop:
             env: dict[str, str] | None,
             shell: bool,
         ) -> tuple[int, str]:
-            if runner is _real_default_command_runner:
-                return runner(args, cwd, env, shell, timeout=timeout_seconds)
-            return runner(args, cwd, env, shell)
+            # Looked up at call time so tests can replace the module's runner;
+            # the timeout is always passed, fake or real.
+            return default_command_runner(args, cwd, env, shell, timeout=timeout_seconds)
 
         result = run_gate(
             repo_config.gate_commands, entry.path, cmd_env, run=_baseline_runner

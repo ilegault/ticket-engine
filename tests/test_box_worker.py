@@ -1711,7 +1711,7 @@ def test_baseline_runs_once_per_head_and_fingerprint(
 
     calls: list[tuple[object, str, dict[str, str] | None, bool]] = []
 
-    def fake_runner(args, cwd, env, shell):
+    def fake_runner(args, cwd, env, shell, timeout):
         calls.append((args, cwd, env, shell))
         return 0, "ok"
 
@@ -1776,7 +1776,7 @@ def test_red_baseline_makes_the_repo_not_ready(
 
     seen_cmds: list[str] = []
 
-    def fake_runner(args, cwd, env, shell):
+    def fake_runner(args, cwd, env, shell, timeout):
         seen_cmds.append(str(args))
         if args == "cmd-fail":
             return 1, "boom"
@@ -1819,7 +1819,7 @@ def test_new_head_reruns_a_red_baseline_and_clears_it_when_green(
     state = {"sha": "aaaa1111", "rc": 1}
     calls = 0
 
-    def fake_runner(args, cwd, env, shell):
+    def fake_runner(args, cwd, env, shell, timeout):
         nonlocal calls
         calls += 1
         return state["rc"], "output"
@@ -1867,7 +1867,7 @@ def test_baseline_output_never_reaches_a_github_request_body(
     gh.can_read_variables.return_value = True
     ran = False
 
-    def fake_runner(args, cwd, env, shell):
+    def fake_runner(args, cwd, env, shell, timeout):
         nonlocal ran
         ran = True
         return 1, marker
@@ -2008,10 +2008,104 @@ def test_alert_closes_when_the_repo_becomes_ready(
     monkeypatch.setattr(
         box_worker,
         "default_command_runner",
-        lambda args, cwd, env, shell: (0, "ok"),
+        lambda args, cwd, env, shell, timeout: (0, "ok"),
     )
 
     loop._clock["now"] = _NOW + datetime.timedelta(minutes=31)
     loop.tick()
     assert ("owner/engine", alert_num) in closed
     assert "Box alert: org/repo-a not ready" not in open_issues
+
+
+def test_baseline_commands_run_with_the_configured_timeout(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every baseline gate command gets baseline_timeout_minutes, in seconds."""
+    projects_dir, _ = _setup_repo_with_fake_env(tmp_path, monkeypatch)
+    gh = make_github()
+    gh.can_read_variables.return_value = True
+
+    timeouts: list[tuple[str, object]] = []
+
+    def fake_runner(args, cwd, env, shell, timeout):
+        timeouts.append((str(args), timeout))
+        return 0, "ok"
+
+    monkeypatch.setattr(box_worker, "default_command_runner", fake_runner)
+
+    repo_list = [RepoListEntry(repo="org/repo-a", box=True)]
+    loop = make_loop(
+        tmp_path,
+        FakeWorker(),
+        gh,
+        repo_list_fn=lambda: repo_list,
+        git_runner=lambda args, cwd, env: (0, "abc1234\n") if "rev-parse" in args else (0, ""),
+        projects_dir=str(projects_dir),
+        baseline_timeout_minutes=2,
+    )
+    loop._build_world()
+
+    assert timeouts == [("cmd-1", 120), ("cmd-2", 120)]
+
+
+def test_baseline_command_that_times_out_is_red(tmp_path: pathlib.Path) -> None:
+    """The real runner stops a command at its timeout and reports a non-zero exit,
+    which run_gate counts as red."""
+    import sys
+    import time
+
+    from ticket_engine.gate import format_gate_report, run_gate
+    from ticket_engine.repo_env import default_command_runner
+
+    def runner(args, cwd, env, shell):
+        return default_command_runner(args, cwd, env, shell, timeout=0.5)
+
+    started = time.monotonic()
+    result = run_gate(
+        [f'"{sys.executable}" -c "import time; time.sleep(30)"'],
+        str(tmp_path),
+        None,
+        run=runner,
+    )
+    assert result.passed is False
+    assert "timed out after 0.5s" in format_gate_report(result)
+    assert time.monotonic() - started < 10
+
+
+def test_unreadable_head_skips_the_baseline_and_says_so(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed `git rev-parse HEAD` runs no baseline and is logged, not passed over silently."""
+    projects_dir, _ = _setup_repo_with_fake_env(tmp_path, monkeypatch)
+    gh = make_github()
+    gh.can_read_variables.return_value = True
+
+    ran: list[object] = []
+
+    def fake_runner(args, cwd, env, shell, timeout):
+        ran.append(args)
+        return 0, "ok"
+
+    monkeypatch.setattr(box_worker, "default_command_runner", fake_runner)
+
+    repo_list = [RepoListEntry(repo="org/repo-a", box=True)]
+    loop = make_loop(
+        tmp_path,
+        FakeWorker(),
+        gh,
+        repo_list_fn=lambda: repo_list,
+        git_runner=lambda args, cwd, env: (128, "fatal: not a git repository")
+        if "rev-parse" in args
+        else (0, ""),
+        projects_dir=str(projects_dir),
+    )
+    with caplog.at_level(logging.WARNING, logger="ticket_engine.box_worker"):
+        loop._build_world()
+
+    assert ran == []
+    assert any(
+        "could not read HEAD for org/repo-a" in r.getMessage() and "baseline not run" in r.getMessage()
+        for r in caplog.records
+    )
