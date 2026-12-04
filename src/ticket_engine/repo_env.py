@@ -108,8 +108,9 @@ def default_command_runner(
     cwd: str,
     env: dict[str, str] | None,
     shell: bool,
+    timeout: int = 1800,
 ) -> tuple[int, str]:
-    """Execute a command via subprocess.run, capturing output up to 1800s."""
+    """Execute a command via subprocess.run, capturing output up to `timeout` seconds."""
     merged_env = {**os.environ, **env} if env is not None else None
     try:
         proc = subprocess.run(
@@ -122,11 +123,11 @@ def default_command_runner(
             encoding="utf-8",
             errors="replace",
             check=False,
-            timeout=1800,
+            timeout=timeout,
         )
         return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
     except subprocess.TimeoutExpired:
-        return 124, "timed out after 1800s"
+        return 124, f"timed out after {timeout}s"
 
 
 def ensure_repo_env(

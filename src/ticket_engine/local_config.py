@@ -85,6 +85,7 @@ class LocalWorkerConfig:
     # credential prompt in the box's windowless scheduled task would
     # otherwise hang the loop forever.
     git_timeout_seconds: int = 300
+    baseline_timeout_minutes: int = 30
 
 
 def load_local_config(path: pathlib.Path | str | None = None) -> LocalWorkerConfig:
@@ -154,6 +155,7 @@ def load_local_config(path: pathlib.Path | str | None = None) -> LocalWorkerConf
         sonnet_enabled=bool(data.get("sonnet_enabled", False)),
         sonnet_timeout_seconds=int(data.get("sonnet_timeout_seconds", 7200)),
         git_timeout_seconds=int(data.get("git_timeout_seconds", 300)),
+        baseline_timeout_minutes=int(data.get("baseline_timeout_minutes", 30)),
     )
 
 
