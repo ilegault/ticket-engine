@@ -1,6 +1,6 @@
 # 121: The box's circuit breaker: two escalations in a day pause a repo until the developer closes the alert
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
