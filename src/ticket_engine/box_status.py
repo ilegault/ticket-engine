@@ -46,6 +46,10 @@ Ticket 80 (ADR 0012) adds the `engine_rolled_back` alert, whose body names the
 rolled-back commit (a hex sha only, never free text), and an optional `Engine`
 status line: the first 7 characters of the commit the box runs and when it was
 updated. A body without the line (an older box) still parses.
+
+Ticket 121 (ADR 0015 rule 3) adds `AlertKind.repo_paused` for the box's
+per-repo circuit breaker, requiring `repo` (`owner/name`) and instructing the
+developer to close the issue to resume.
 """
 from __future__ import annotations
 
@@ -130,6 +134,7 @@ class AlertKind(str, Enum):
     login_expired = "login_expired"
     box_silent = "box_silent"
     engine_rolled_back = "engine_rolled_back"
+    repo_paused = "repo_paused"
 
 
 class EscalationReason(str, Enum):
@@ -458,17 +463,27 @@ def render_box_alert(
     owner: str,
     since: datetime.datetime,
     commit: str | None = None,
+    repo: str | None = None,
 ) -> tuple[str, str]:
     """Render the issue title and body for an operational box alert."""
     if not _IDENT_RE.match(owner):
         raise ValueError(f"Invalid owner format: {owner!r}")
     if commit is not None and not _COMMIT_RE.match(commit):
         raise ValueError(f"Invalid commit: {commit!r}")
+    if repo is not None and not _REPO_RE.match(repo):
+        raise ValueError(f"Invalid repository reference: {repo!r}")
 
     try:
         alert_kind = AlertKind(kind)
     except ValueError:
         raise ValueError(f"Invalid alert kind: {kind!r}") from None
+
+    if alert_kind == AlertKind.repo_paused:
+        if repo is None:
+            raise ValueError("repo is required for repo_paused alert")
+        title = f"Box alert: {repo} paused by the circuit breaker"
+        body = f"@{owner}\nSince: {format_display(since)}\nClose this issue to resume.\n"
+        return title, body
 
     titles = {
         AlertKind.weekly_cap: "Box alert: weekly cap reached",

@@ -1,6 +1,6 @@
 # 121: The box's circuit breaker: two escalations in a day pause a repo until the developer closes the alert
 
-**Status:** in-progress
+**Status:** done
 
 **Runner:** any
 
@@ -46,11 +46,11 @@ that alert, for example from GitHub Mobile.
 
 ## Acceptance criteria
 
-- [ ] Test `test_breaker_pauses_a_repo_at_two_escalations_in_a_day` in `tests/test_box_core.py`: two escalation times 3 and 20 hours ago → `PauseRepo`; one at 3 hours and one at 30 hours → no `PauseRepo`.
-- [ ] Test `test_breaker_ignores_escalations_from_before_the_resume` in `tests/test_box_core.py`: two escalations 5 and 4 hours ago with `breaker_resumed_at` 2 hours ago → no `PauseRepo`.
-- [ ] Test `test_breaker_paused_repo_claims_nothing_but_finishes_in_flight_work` in `tests/test_box_core.py`: a paused repo with a frontier ticket and a box claim to resume → `ResumeClaim`, never `ClaimTicket` for that repo.
-- [ ] Test `test_closing_the_breaker_alert_resumes_the_repo` in `tests/test_box_worker.py`: paused state on disk and the fake `find_open_issue` returning none → the loop records `resumed_at`, and a second loop on the same `logs_dir` claims in that repo again.
-- [ ] Test `test_repo_paused_alert_names_the_repo_and_nothing_else` in `tests/test_box_status.py`: the title is exactly `Box alert: owner/name paused by the circuit breaker`; `render_box_alert(AlertKind.repo_paused, ...)` without `repo` raises `ValueError`.
+- [x] Test `test_breaker_pauses_a_repo_at_two_escalations_in_a_day` in `tests/test_box_core.py`: two escalation times 3 and 20 hours ago → `PauseRepo`; one at 3 hours and one at 30 hours → no `PauseRepo`.
+- [x] Test `test_breaker_ignores_escalations_from_before_the_resume` in `tests/test_box_core.py`: two escalations 5 and 4 hours ago with `breaker_resumed_at` 2 hours ago → no `PauseRepo`.
+- [x] Test `test_breaker_paused_repo_claims_nothing_but_finishes_in_flight_work` in `tests/test_box_core.py`: a paused repo with a frontier ticket and a box claim to resume → `ResumeClaim`, never `ClaimTicket` for that repo.
+- [x] Test `test_closing_the_breaker_alert_resumes_the_repo` in `tests/test_box_worker.py`: paused state on disk and the fake `find_open_issue` returning none → the loop records `resumed_at`, and a second loop on the same `logs_dir` claims in that repo again.
+- [x] Test `test_repo_paused_alert_names_the_repo_and_nothing_else` in `tests/test_box_status.py`: the title is exactly `Box alert: owner/name paused by the circuit breaker`; `render_box_alert(AlertKind.repo_paused, ...)` without `repo` raises `ValueError`.
 
 ## Out of scope
 
@@ -67,3 +67,8 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+- 2026-12-04: Implemented the box's per-repo circuit breaker:
+  - `src/ticket_engine/box_core.py`: added `breaker_trips`, `PauseRepo`, `ResumeRepo`, and `BoxRepo` fields (`escalation_times`, `breaker_paused`, `breaker_alert_open`, `breaker_resumed_at`); `PauseRepo`/`ResumeRepo` are chosen after rule 1b and before rule 2, and rule 5 skips `breaker_paused` repos while rules 3–4 still run. Covered by `test_breaker_pauses_a_repo_at_two_escalations_in_a_day`, `test_breaker_ignores_escalations_from_before_the_resume`, and `test_breaker_paused_repo_claims_nothing_but_finishes_in_flight_work` in `tests/test_box_core.py`.
+  - `src/ticket_engine/box_status.py`: added `AlertKind.repo_paused` and `repo` keyword argument on `render_box_alert`. Covered by `test_repo_paused_alert_names_the_repo_and_nothing_else` in `tests/test_box_status.py`.
+  - `src/ticket_engine/box_worker.py`: persisted circuit breaker state in `circuit_breaker.json` under `logs_dir`, gathered escalation issue `created_at` timestamps and alert state in `_build_world`, and implemented `_do_pause_repo` / `_do_resume_repo`. Covered by `test_closing_the_breaker_alert_resumes_the_repo` in `tests/test_box_worker.py`.

@@ -134,6 +134,7 @@ def make_github() -> MagicMock:
     gh.list_branches.return_value = []
     gh.list_open_pulls.return_value = []
     gh.list_open_issues.return_value = []
+    gh.list_issues.return_value = []
     return gh
 
 
@@ -2241,3 +2242,38 @@ def test_box_prune_never_touches_an_escalated_ticket(tmp_path: pathlib.Path) -> 
     gh.delete_branch.assert_not_called()
     gh.close_issue.assert_not_called()
     gh.comment_on_issue.assert_not_called()
+
+
+def test_closing_the_breaker_alert_resumes_the_repo(tmp_path: pathlib.Path) -> None:
+    logs_dir = tmp_path / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    paused_at = (_NOW - datetime.timedelta(hours=1)).isoformat()
+    (logs_dir / "circuit_breaker.json").write_text(
+        json.dumps({"owner/repo": {"paused_at": paused_at, "resumed_at": None}}),
+        encoding="utf-8",
+    )
+
+    gh1 = make_github()
+    gh1.find_open_issue.return_value = None
+    worker1 = FakeWorker()
+    t = make_ticket(1, status="ready-for-agent")
+    loop1 = make_loop(tmp_path, worker1, gh1, tickets=[t], now=_NOW)
+    loop1._last_status_write = _NOW
+
+    loop1.tick()
+
+    saved = json.loads((logs_dir / "circuit_breaker.json").read_text(encoding="utf-8"))
+    assert saved["owner/repo"]["paused_at"] is None
+    assert saved["owner/repo"]["resumed_at"] is not None
+    assert worker1.run_one_calls == []
+
+    later = _NOW + datetime.timedelta(minutes=5)
+    gh2 = make_github()
+    worker2 = FakeWorker()
+    loop2 = make_loop(tmp_path, worker2, gh2, tickets=[t], now=later)
+    loop2._last_status_write = later
+
+    loop2.tick()
+
+    assert len(worker2.run_one_calls) == 1
+    assert worker2.run_one_calls[0][1].number == 1

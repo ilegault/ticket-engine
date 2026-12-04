@@ -49,7 +49,8 @@ PUBLIC_LINE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^Paused until: (none|\d{4}-\d{2}-\d{2} \d{1,2}:\d{2} (?:AM|PM) (?:CDT|CST))$"),
     re.compile(r"^Not ready: .+$"),
     re.compile(r"^Box alert: (weekly cap reached|agy login expired|box silent|engine update rolled back"
-        r"|[\w.-]+/[\w.-]+ not ready)$"),
+        r"|[\w.-]+/[\w.-]+ not ready|[\w.-]+/[\w.-]+ paused by the circuit breaker)$"),
+    re.compile(r"^Close this issue to resume\.$"),
     re.compile(r"^Commit: [0-9a-f]{7,40}$"),
     re.compile(
         r"^Engine: [0-9a-f]{7}"
@@ -313,9 +314,9 @@ def test_parse_box_status_unreadable_bodies_return_none():
 
 def test_alert_kind_enum():
     assert issubclass(AlertKind, str)
-    expected = {"weekly_cap", "login_expired", "box_silent", "engine_rolled_back"}
+    expected = {"weekly_cap", "login_expired", "box_silent", "engine_rolled_back", "repo_paused"}
     assert {k.value for k in AlertKind} == expected
-    assert len(AlertKind) == 4
+    assert len(AlertKind) == 5
 
 
 def test_render_box_alert_titles_and_bodies():
@@ -455,7 +456,10 @@ def test_every_public_box_line_is_on_the_allowlist():
 
     # 2. Render all alert kinds
     for kind in AlertKind:
-        title, body = render_box_alert(kind, "owner", since)
+        if kind == AlertKind.repo_paused:
+            title, body = render_box_alert(kind, "owner", since, repo="owner/repo")
+        else:
+            title, body = render_box_alert(kind, "owner", since)
         all_lines.append(title)
         all_lines.extend(body.splitlines())
     title, body = render_box_alert(AlertKind.engine_rolled_back, "owner", since, commit="0123abc")
@@ -782,3 +786,27 @@ def test_box_status_round_trips_the_engine_line():
     old = BoxStatus(checked_in_at=checked_in, state=BoxState.idle)
     assert "Engine" not in render_box_status(old)
     assert parse_box_status(render_box_status(old)) == old
+
+
+# ---------------------------------------------------------------------------
+# Ticket 121: repo_paused alert
+# ---------------------------------------------------------------------------
+
+
+def test_repo_paused_alert_names_the_repo_and_nothing_else():
+    since = datetime.datetime(2026, 9, 26, 3, 12, tzinfo=datetime.UTC)
+    title, body = render_box_alert(
+        AlertKind.repo_paused, "owner", since, repo="owner/name"
+    )
+    assert title == "Box alert: owner/name paused by the circuit breaker"
+    assert body == (
+        "@owner\n"
+        "Since: 2026-09-25 10:12 PM CDT\n"
+        "Close this issue to resume.\n"
+    )
+
+    with pytest.raises(ValueError):
+        render_box_alert(AlertKind.repo_paused, "owner", since)
+
+    with pytest.raises(ValueError):
+        render_box_alert(AlertKind.repo_paused, "owner", since, repo="not-a-repo")

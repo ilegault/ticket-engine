@@ -24,8 +24,10 @@ from ticket_engine.box_core import (
     EscalateFixes,
     FixCI,
     PruneRepo,
+    PauseRepo,
     RaiseAlert,
     ResumeClaim,
+    ResumeRepo,
     UpdateEngine,
     Wait,
     WriteStatus,
@@ -1016,3 +1018,131 @@ def test_prune_step_runs_while_waiting_for_quota() -> None:
         last_prune={},
     )
     assert BoxCore.next_step(world) == PruneRepo(repo="org/repo-a")
+
+
+# ---------------------------------------------------------------------------
+# Ticket 121: Circuit breaker
+# ---------------------------------------------------------------------------
+
+
+def test_breaker_pauses_a_repo_at_two_escalations_in_a_day() -> None:
+    now = datetime.datetime(2026, 12, 4, 12, 0, tzinfo=datetime.UTC)
+    repo_two = BoxRepo(
+        repo="org/repo-a",
+        tickets=[],
+        config=RepoConfig(),
+        paused=False,
+        claims={},
+        open_prs=[],
+        escalation_times=(
+            now - datetime.timedelta(hours=3),
+            now - datetime.timedelta(hours=20),
+        ),
+    )
+    world_two = make_world(
+        now=now,
+        repos=[repo_two],
+        last_status_write=now - datetime.timedelta(minutes=5),
+    )
+    assert BoxCore.next_step(world_two) == PauseRepo(repo="org/repo-a")
+
+    repo_one_old = BoxRepo(
+        repo="org/repo-a",
+        tickets=[],
+        config=RepoConfig(),
+        paused=False,
+        claims={},
+        open_prs=[],
+        escalation_times=(
+            now - datetime.timedelta(hours=3),
+            now - datetime.timedelta(hours=30),
+        ),
+    )
+    world_one_old = make_world(
+        now=now,
+        repos=[repo_one_old],
+        last_status_write=now - datetime.timedelta(minutes=5),
+    )
+    assert not isinstance(BoxCore.next_step(world_one_old), PauseRepo)
+
+
+def test_breaker_ignores_escalations_from_before_the_resume() -> None:
+    now = datetime.datetime(2026, 12, 4, 12, 0, tzinfo=datetime.UTC)
+    repo = BoxRepo(
+        repo="org/repo-a",
+        tickets=[],
+        config=RepoConfig(),
+        paused=False,
+        claims={},
+        open_prs=[],
+        escalation_times=(
+            now - datetime.timedelta(hours=5),
+            now - datetime.timedelta(hours=4),
+        ),
+        breaker_resumed_at=now - datetime.timedelta(hours=2),
+    )
+    world = make_world(
+        now=now,
+        repos=[repo],
+        last_status_write=now - datetime.timedelta(minutes=5),
+    )
+    assert not isinstance(BoxCore.next_step(world), PauseRepo)
+
+    paused_closed = BoxRepo(
+        repo="org/repo-a",
+        tickets=[],
+        config=RepoConfig(),
+        paused=False,
+        claims={},
+        open_prs=[],
+        breaker_paused=True,
+        breaker_alert_open=False,
+    )
+    assert BoxCore.next_step(
+        make_world(
+            now=now,
+            repos=[paused_closed],
+            last_status_write=now - datetime.timedelta(minutes=5),
+        )
+    ) == ResumeRepo(repo="org/repo-a")
+
+
+def test_breaker_paused_repo_claims_nothing_but_finishes_in_flight_work() -> None:
+    now = datetime.datetime(2026, 12, 4, 12, 0, tzinfo=datetime.UTC)
+    t_claimed = ticket(1, "in-progress")
+    t_ready = ticket(2, "ready-for-agent")
+    repo_with_claim = BoxRepo(
+        repo="org/repo-a",
+        tickets=[t_claimed, t_ready],
+        config=RepoConfig(),
+        paused=False,
+        claims={1: "box"},
+        open_prs=[],
+        breaker_paused=True,
+        breaker_alert_open=True,
+    )
+    world_resume = make_world(
+        now=now,
+        repos=[repo_with_claim],
+        last_status_write=now - datetime.timedelta(minutes=5),
+    )
+    assert BoxCore.next_step(world_resume) == ResumeClaim(repo="org/repo-a", ticket_number=1)
+
+    repo_no_claim = BoxRepo(
+        repo="org/repo-a",
+        tickets=[t_ready],
+        config=RepoConfig(),
+        paused=False,
+        claims={},
+        open_prs=[],
+        breaker_paused=True,
+        breaker_alert_open=True,
+    )
+    world_no_claim = make_world(
+        now=now,
+        repos=[repo_no_claim],
+        last_status_write=now - datetime.timedelta(minutes=5),
+    )
+    step = BoxCore.next_step(world_no_claim)
+    assert not isinstance(step, ClaimTicket)
+    assert isinstance(step, Wait)

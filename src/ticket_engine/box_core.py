@@ -31,10 +31,16 @@ via pure `repo_readiness(RepoFacts)` before new claims are permitted.
 Ticket 120 (ADR 0016 rule 2): `PruneRepo` runs once every 24 hours per repo
 between `UpdateEngine` and quota `Wait`, so daily cleanup still runs while
 waiting on quota.
+
+Ticket 121 (ADR 0015 rule 3): `breaker_trips`, `PauseRepo`, and `ResumeRepo`
+move the per-repo circuit breaker onto the box. Two escalations within the
+configured window pause new claims for that repo until the developer closes
+the alert.
 """
 from __future__ import annotations
 
 import datetime
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from ticket_engine.box_status import AlertKind, NotReady, NotReadyReason
@@ -53,13 +59,16 @@ __all__ = [
     "CloseAlert",
     "EscalateFixes",
     "FixCI",
+    "PauseRepo",
     "PruneRepo",
     "RaiseAlert",
     "RepoFacts",
     "ResumeClaim",
+    "ResumeRepo",
     "UpdateEngine",
     "Wait",
     "WriteStatus",
+    "breaker_trips",
     "repo_readiness",
 ]
 
@@ -86,6 +95,25 @@ class BoxRepo:
     claims: dict[int, str]
     open_prs: list[BoxPR]
     accepting_new: bool = True
+    escalation_times: tuple[datetime.datetime, ...] = ()
+    breaker_paused: bool = False
+    breaker_alert_open: bool = False
+    breaker_resumed_at: datetime.datetime | None = None
+
+
+def breaker_trips(
+    escalation_times: Sequence[datetime.datetime],
+    now: datetime.datetime,
+    window_hours: int,
+    limit: int,
+    resumed_at: datetime.datetime | None,
+) -> bool:
+    """Return True when at least `limit` escalations fall in `[max(now - window_hours, resumed_at), now]`."""
+    window_start = now - datetime.timedelta(hours=window_hours)
+    if resumed_at is not None and resumed_at > window_start:
+        window_start = resumed_at
+    count = sum(1 for t in escalation_times if window_start <= t <= now)
+    return count >= limit
 
 
 @dataclass(frozen=True)
@@ -161,6 +189,20 @@ class PruneRepo:
 
 
 @dataclass(frozen=True)
+class PauseRepo:
+    """Action to pause a repository after its circuit breaker trips."""
+
+    repo: str
+
+
+@dataclass(frozen=True)
+class ResumeRepo:
+    """Action to resume a repository after its circuit-breaker alert closes."""
+
+    repo: str
+
+
+@dataclass(frozen=True)
 class Wait:
     """Action to sleep until the given timestamp."""
 
@@ -219,6 +261,8 @@ type BoxStep = (
     WriteStatus
     | UpdateEngine
     | PruneRepo
+    | PauseRepo
+    | ResumeRepo
     | Wait
     | FixCI
     | EscalateFixes
@@ -263,6 +307,19 @@ class BoxCore:
                 hours=_PRUNE_INTERVAL_HOURS
             ):
                 return PruneRepo(repo=repo.repo)
+
+        # Rule 1d (ticket 121, ADR 0015): circuit breaker pause/resume per repo.
+        for repo in world.repos:
+            if repo.breaker_paused and not repo.breaker_alert_open:
+                return ResumeRepo(repo=repo.repo)
+            if not repo.breaker_paused and breaker_trips(
+                repo.escalation_times,
+                world.now,
+                repo.config.circuit_breaker_window_hours,
+                repo.config.circuit_breaker_escalations_limit,
+                repo.breaker_resumed_at,
+            ):
+                return PauseRepo(repo=repo.repo)
 
         # Rule 2: Wait(quota_retry_at) while now < quota_retry_at
         if world.quota_retry_at is not None and world.now < world.quota_retry_at:
@@ -318,7 +375,7 @@ class BoxCore:
 
         if not world.developer_paused and unfinished_box_claims < world.concurrency:
             for repo in world.repos:
-                if repo.paused or not repo.accepting_new:
+                if repo.paused or repo.breaker_paused or not repo.accepting_new:
                     continue
                 if world.starts_24h.get(repo.repo, 0) >= repo.config.daily_cap:
                     continue

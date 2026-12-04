@@ -117,10 +117,12 @@ from ticket_engine.box_core import (
     CloseAlert,
     EscalateFixes,
     FixCI,
+    PauseRepo,
     PruneRepo,
     RaiseAlert,
     RepoFacts,
     ResumeClaim,
+    ResumeRepo,
     UpdateEngine,
     Wait,
     WriteStatus,
@@ -175,6 +177,7 @@ _PAUSE_FILENAME = "box_pause.json"
 _BOX_REPOS_FILENAME = "box_repos.json"
 _FIX_ATTEMPTS_FILENAME = FIX_ATTEMPTS_FILENAME
 _PRUNE_LEDGER_FILENAME = "prune_ledger.json"
+_CIRCUIT_BREAKER_FILENAME = "circuit_breaker.json"
 _READINESS_FILENAME = "box_readiness.json"
 _LEDGER_WINDOW_HOURS = 24
 _AUTH_RETRY_HOURS = 1
@@ -527,6 +530,8 @@ class BoxLoop:
 
     def _build_world(self) -> BoxWorld:
         now = self._now()
+        cb_state = self._read_circuit_breaker()
+        engine_owner = self.config.engine_repo.split("/")[0]
         repos: list[BoxRepo] = []
         not_ready_list: list[NotReady] = []
         for entry in self._current_entries():
@@ -618,6 +623,35 @@ class BoxLoop:
             claims = self.worker.list_box_claims(entry, tickets)
             open_prs = self._collect_open_prs(entry, tickets, claims)
 
+            repo_cb = cb_state.get(entry.repo, {})
+            breaker_paused = _parse_iso(repo_cb.get("paused_at")) is not None
+            breaker_resumed_at = _parse_iso(repo_cb.get("resumed_at"))
+            breaker_alert_open = False
+            if breaker_paused:
+                alert_title, _ = render_box_alert(
+                    AlertKind.repo_paused, engine_owner, now, repo=entry.repo
+                )
+                breaker_alert_open = (
+                    self.github_client.find_open_issue(
+                        self.config.engine_repo, "engine:box-alert", alert_title
+                    )
+                    is not None
+                )
+
+            cutoff = now - datetime.timedelta(
+                hours=repo_config.circuit_breaker_window_hours
+            )
+            raw_issues = self.github_client.list_issues(
+                entry.repo, state="all", labels="escalation"
+            )
+            escalation_times: list[datetime.datetime] = []
+            if isinstance(raw_issues, list):
+                for item in raw_issues:
+                    if isinstance(item, dict):
+                        dt = _parse_iso(item.get("created_at"))
+                        if dt is not None and cutoff <= dt <= now:
+                            escalation_times.append(dt)
+
             repos.append(
                 BoxRepo(
                     repo=entry.repo,
@@ -627,6 +661,10 @@ class BoxLoop:
                     claims=claims,
                     open_prs=open_prs,
                     accepting_new=accepting_new,
+                    escalation_times=tuple(escalation_times),
+                    breaker_paused=breaker_paused,
+                    breaker_alert_open=breaker_alert_open,
+                    breaker_resumed_at=breaker_resumed_at,
                 )
             )
 
@@ -715,6 +753,10 @@ class BoxLoop:
             self._do_update_engine(step)
         elif isinstance(step, PruneRepo):
             self._do_prune(world, step)
+        elif isinstance(step, PauseRepo):
+            self._do_pause_repo(world, step)
+        elif isinstance(step, ResumeRepo):
+            self._do_resume_repo(world, step)
         elif isinstance(step, FixCI):
             self._do_fix_ci(world, step)
         elif isinstance(step, EscalateFixes):
@@ -1237,6 +1279,52 @@ class BoxLoop:
         raw[repo] = pruned_at.astimezone(datetime.UTC).isoformat()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(raw), encoding="utf-8")
+
+    def _circuit_breaker_path(self) -> pathlib.Path:
+        return pathlib.Path(self.config.logs_dir) / _CIRCUIT_BREAKER_FILENAME
+
+    def _read_circuit_breaker(self) -> dict[str, dict[str, object]]:
+        path = self._circuit_breaker_path()
+        if not path.is_file():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+            return {}
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning("Failed to read circuit breaker state %s: %s", path, exc)
+            return {}
+
+    def _write_circuit_breaker(self, data: dict[str, dict[str, object]]) -> None:
+        path = self._circuit_breaker_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def _do_pause_repo(self, world: BoxWorld, step: PauseRepo) -> None:
+        data = self._read_circuit_breaker()
+        existing = data.get(step.repo, {})
+        data[step.repo] = {
+            "paused_at": world.now.astimezone(datetime.UTC).isoformat(),
+            "resumed_at": existing.get("resumed_at"),
+        }
+        self._write_circuit_breaker(data)
+
+        repo = self.config.engine_repo
+        owner = repo.split("/")[0]
+        title, body = render_box_alert(
+            AlertKind.repo_paused, owner, world.now, repo=step.repo
+        )
+        if self.github_client.find_open_issue(repo, "engine:box-alert", title) is None:
+            self.github_client.create_issue(repo, title, body, ["engine:box-alert"])
+
+    def _do_resume_repo(self, world: BoxWorld, step: ResumeRepo) -> None:
+        data = self._read_circuit_breaker()
+        data[step.repo] = {
+            "paused_at": None,
+            "resumed_at": world.now.astimezone(datetime.UTC).isoformat(),
+        }
+        self._write_circuit_breaker(data)
 
 
 # ------------------------------------------------------------------
