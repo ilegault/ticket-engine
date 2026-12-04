@@ -36,7 +36,7 @@ same fakes as ticket 61, plus a fake command runner for the gate commands
   (`"baseline": {"sha": ..., "fingerprint": ..., "passed": bool}`). When they
   differ it runs `run_gate(repo_config.gate_commands, path, env)` from
   `src/ticket_engine/gate.py` (ticket 69; every command runs, none is skipped after
-  a failure), with `env` = `env_vars(...)` merged with the repo's `test_env`, stores
+  a failure), with `env` = `env_vars(...)` merged with the repo's `[test_env]` table, stores
   the result, and passes `baseline_passed` into `RepoFacts`. When they match it reuses
   the stored result without running anything. Tests
   `test_baseline_runs_once_per_head_and_fingerprint`,
@@ -45,13 +45,13 @@ same fakes as ticket 61, plus a fake command runner for the gate commands
 - [ ] **Its output stays in the log.** A red baseline logs
   `logger.warning("baseline red for %s at %s:\n%s", repo, sha[:7], format_gate_report(result)[-4000:])`.
   Nothing from the output reaches GitHub. Test
-  `test_baseline_output_never_reaches_a_github_request_body` (copy the approach of
-  `test_agy_failure_text_never_reaches_a_github_request_body`).
+  `test_baseline_output_never_reaches_a_github_request_body` (copy the approach of the existing
+  agy-failure privacy test in `tests/test_box_worker.py`).
 - [ ] **A time limit.** `LocalWorkerConfig` gains
   `baseline_timeout_minutes: int = 30` (read by `load_local_config`). Each gate
   command runs with that timeout; a timeout counts as red. Add
   `baseline_timeout_minutes = 30` to the `toml` block in `docs/box-setup.md` so
-  `test_config_example_is_real` still passes. Test
+  the existing config-example test in `tests/` still passes. Test
   `test_local_config_reads_baseline_timeout`.
 - [ ] **One alert per not-ready repo, closed when ready.** In `_write_status`, after
   updating the status body, for each repo in this tick's entries: if not ready,
