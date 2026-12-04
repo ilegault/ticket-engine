@@ -27,11 +27,15 @@ after `WriteStatus`, never onto a rolled-back commit.
 Ticket 61 (ADR 0010 rules 2, 4, 5; ADR 0009 rule 6): repo readiness
 (cloned, token access, engine config, environment, baseline) is checked
 via pure `repo_readiness(RepoFacts)` before new claims are permitted.
+
+Ticket 120 (ADR 0016 rule 2): `PruneRepo` runs once every 24 hours per repo
+between `UpdateEngine` and quota `Wait`, so daily cleanup still runs while
+waiting on quota.
 """
 from __future__ import annotations
 
 import datetime
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ticket_engine.box_status import AlertKind, NotReady, NotReadyReason
 from ticket_engine.config import RepoConfig
@@ -49,6 +53,7 @@ __all__ = [
     "CloseAlert",
     "EscalateFixes",
     "FixCI",
+    "PruneRepo",
     "RaiseAlert",
     "RepoFacts",
     "ResumeClaim",
@@ -104,6 +109,10 @@ class BoxWorld:
     running_commit: str = ""
     bad_commit: str = ""
     not_ready: tuple[NotReady, ...] = ()
+    last_prune: dict[str, datetime.datetime] = field(default_factory=dict)
+
+
+_PRUNE_INTERVAL_HOURS = 24
 
 
 @dataclass(frozen=True)
@@ -142,6 +151,13 @@ class UpdateEngine:
     """Action to move the box's engine checkout to `commit` and restart."""
 
     commit: str
+
+
+@dataclass(frozen=True)
+class PruneRepo:
+    """Action to prune a repository's GitHub and local leftovers."""
+
+    repo: str
 
 
 @dataclass(frozen=True)
@@ -202,6 +218,7 @@ class CloseAlert:
 type BoxStep = (
     WriteStatus
     | UpdateEngine
+    | PruneRepo
     | Wait
     | FixCI
     | EscalateFixes
@@ -237,6 +254,15 @@ class BoxCore:
            
         ):
             return UpdateEngine(commit=world.engine_head)
+
+        # Rule 1c (ticket 120, ADR 0016): prune each repo at most once every 24 hours,
+        # even while waiting on quota.
+        for repo in world.repos:
+            last = world.last_prune.get(repo.repo)
+            if last is None or (world.now - last) >= datetime.timedelta(
+                hours=_PRUNE_INTERVAL_HOURS
+            ):
+                return PruneRepo(repo=repo.repo)
 
         # Rule 2: Wait(quota_retry_at) while now < quota_retry_at
         if world.quota_retry_at is not None and world.now < world.quota_retry_at:

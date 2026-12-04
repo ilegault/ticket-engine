@@ -130,6 +130,10 @@ def make_github() -> MagicMock:
     gh.list_check_runs.return_value = []
     gh.find_open_issue.return_value = None
     gh.create_issue.return_value = 101
+    gh.list_claim_branches.return_value = []
+    gh.list_branches.return_value = []
+    gh.list_open_pulls.return_value = []
+    gh.list_open_issues.return_value = []
     return gh
 
 
@@ -141,6 +145,7 @@ def make_loop(
     now: datetime.datetime = _NOW,
     repo_list_fn: object | None = None,
     git_runner: object | None = None,
+    pruned: bool = True,
     **config_kwargs,
 ) -> box_worker.BoxLoop:
     config = make_config(tmp_path, **config_kwargs)
@@ -155,6 +160,13 @@ def make_loop(
         ticket_loader=lambda entry: list(tickets or []),
         repo_list_fn=repo_list_fn,
     )
+    if pruned:
+        repo_names = (
+            [e.repo for e in repo_list_fn()]
+            if repo_list_fn is not None
+            else [r.repo for r in config.repos]
+        )
+        loop._read_prune_ledger = lambda: {name: clock["now"] for name in repo_names}  # type: ignore[method-assign]
     loop._clock = clock  # test-only handle to advance time between ticks
     return loop
 
@@ -2109,3 +2121,123 @@ def test_unreadable_head_skips_the_baseline_and_says_so(
         "could not read HEAD for org/repo-a" in r.getMessage() and "baseline not run" in r.getMessage()
         for r in caplog.records
     )
+
+
+def _prune_git_runner(ticket_files: dict[str, str]):
+    """Fake git runner serving default-branch ticket files for prune tests."""
+    def runner(args, cwd=None, env=None):
+        if args[:3] == ["git", "ls-tree", "-r"]:
+            return 0, "\n".join(ticket_files.keys())
+        if len(args) >= 3 and args[:2] == ["git", "show"]:
+            spec = args[2]
+            _, _, rel_path = spec.partition(":")
+            if rel_path in ticket_files:
+                return 0, ticket_files[rel_path]
+            return 128, "not found"
+        return 0, ""
+
+    return runner
+
+
+def test_box_prune_deletes_a_resolved_claim_and_closes_its_escalation_issue(
+    tmp_path: pathlib.Path,
+) -> None:
+    ticket_path = ".scratch/effort-a/issues/05-done.md"
+    ticket_md = (
+        "# 5: Done ticket\n\n"
+        "**Status:** done\n\n"
+        "**Blocked by:** None\n\n"
+        "## Acceptance criteria\n\n- [x] ok (by hand)\n"
+    )
+    gh = make_github()
+    gh.list_claim_branches.return_value = ["claim/effort-a/05"]
+    gh.list_open_issues.return_value = [
+        {"number": 77, "title": "Escalation: effort-a-05 done"}
+    ]
+    loop = make_loop(
+        tmp_path,
+        FakeWorker(),
+        gh,
+        git_runner=_prune_git_runner({ticket_path: ticket_md}),
+        pruned=False,
+    )
+    loop._last_status_write = _NOW
+
+    loop.tick()
+
+    gh.comment_on_issue.assert_called_once()
+    assert gh.comment_on_issue.call_args.args[:2] == ("owner/repo", 77)
+    gh.close_issue.assert_called_once_with("owner/repo", 77)
+    gh.delete_branch.assert_called_once_with("owner/repo", "claim/effort-a/05")
+    for call in gh.create_issue.call_args_list:
+        assert "prune" not in str(call).lower()
+    for call in gh.update_issue_body.call_args_list:
+        body = str(call.args[2] if len(call.args) > 2 else call)
+        assert "deleted" not in body.lower() and "kept" not in body.lower()
+
+
+def test_box_prune_time_survives_a_restart(tmp_path: pathlib.Path) -> None:
+    ticket_path = ".scratch/effort-a/issues/05-done.md"
+    ticket_md = (
+        "# 5: Done ticket\n\n"
+        "**Status:** done\n\n"
+        "**Blocked by:** None\n\n"
+        "## Acceptance criteria\n\n- [x] ok (by hand)\n"
+    )
+    gh1 = make_github()
+    gh1.list_claim_branches.return_value = ["claim/effort-a/05"]
+    loop1 = make_loop(
+        tmp_path,
+        FakeWorker(),
+        gh1,
+        now=_NOW,
+        git_runner=_prune_git_runner({ticket_path: ticket_md}),
+        pruned=False,
+    )
+    loop1._last_status_write = _NOW
+    loop1.tick()
+    gh1.delete_branch.assert_called_once_with("owner/repo", "claim/effort-a/05")
+
+    gh2 = make_github()
+    gh2.list_claim_branches.return_value = ["claim/effort-a/05"]
+    loop2 = make_loop(
+        tmp_path,
+        FakeWorker(),
+        gh2,
+        now=_NOW + datetime.timedelta(hours=2),
+        git_runner=_prune_git_runner({ticket_path: ticket_md}),
+        pruned=False,
+    )
+    loop2._last_status_write = _NOW + datetime.timedelta(hours=2)
+    loop2.tick()
+    gh2.delete_branch.assert_not_called()
+
+
+def test_box_prune_never_touches_an_escalated_ticket(tmp_path: pathlib.Path) -> None:
+    ticket_path = ".scratch/effort-a/issues/06-blocked.md"
+    ticket_md = (
+        "# 6: Blocked ticket\n\n"
+        "**Status:** blocked\n\n"
+        "**Blocked by:** None\n\n"
+        "## Acceptance criteria\n\n- [ ] fix (by hand)\n"
+    )
+    gh = make_github()
+    gh.list_claim_branches.return_value = ["claim/effort-a/06"]
+    gh.list_branches.return_value = ["ticket/effort-a-06-blocked"]
+    gh.list_open_issues.return_value = [
+        {"number": 88, "title": "Escalation: effort-a-06 blocked"}
+    ]
+    loop = make_loop(
+        tmp_path,
+        FakeWorker(),
+        gh,
+        git_runner=_prune_git_runner({ticket_path: ticket_md}),
+        pruned=False,
+    )
+    loop._last_status_write = _NOW
+
+    loop.tick()
+
+    gh.delete_branch.assert_not_called()
+    gh.close_issue.assert_not_called()
+    gh.comment_on_issue.assert_not_called()

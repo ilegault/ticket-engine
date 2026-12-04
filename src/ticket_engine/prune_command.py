@@ -6,8 +6,9 @@ ADR 0016 separates the pure prune decision (`ticket_engine.prune`) from all
 git, GitHub, and environment I/O. This module gathers the default-branch
 tickets via `git` (never from the working-tree checkout), fetches GitHub state
 through `GitHubClient`, prints the pure dry-run plan, and applies actions only
-when `--apply` is passed. `apply_plan` is public so the box worker (ticket 120)
-can reuse it without duplicating error handling or ADR 0002 log redaction.
+when `--apply` is passed. `gather_prune_world` and `apply_plan` are public so
+the box worker (ticket 120) can reuse them without duplicating world-building,
+error handling, or ADR 0002 log redaction.
 """
 from __future__ import annotations
 
@@ -308,6 +309,49 @@ def apply_plan(
     return failures
 
 
+def gather_prune_world(
+    clone_path: str,
+    repo: str,
+    default_branch: str,
+    github: Any,
+    git_runner: GitRunner | None = None,
+    *,
+    remote_only: bool = False,
+) -> PruneWorld:
+    """Build a `PruneWorld` snapshot from `origin/<default_branch>`, GitHub, and local git."""
+    git: GitRunner = git_runner if git_runner is not None else _default_git_runner
+    _run_git(git, ["git", "fetch", "--prune", "origin"], clone_path)
+    tickets = _read_default_branch_tickets(clone_path, default_branch, git)
+
+    claim_branches = tuple(github.list_claim_branches(repo))
+    ticket_branches = tuple(github.list_branches(repo, "ticket/"))
+    open_pulls = tuple(
+        OpenPull(number=num, head=head) for num, head in github.list_open_pulls(repo)
+    )
+    escalation_issues = tuple(
+        EscalationIssue(number=int(item["number"]), title=str(item.get("title", "")))
+        for item in github.list_open_issues(repo, "escalation")
+        if isinstance(item, dict) and "number" in item
+    )
+
+    worktrees: tuple[Worktree, ...] = ()
+    local_branches: tuple[LocalBranch, ...] = ()
+    if not remote_only:
+        pushed_cache: dict[str, bool] = {}
+        worktrees = _read_local_worktrees(git, clone_path, pushed_cache)
+        local_branches = _read_local_branches(git, clone_path, pushed_cache)
+
+    return PruneWorld(
+        tickets=tickets,
+        claim_branches=claim_branches,
+        ticket_branches=ticket_branches,
+        open_pulls=open_pulls,
+        escalation_issues=escalation_issues,
+        worktrees=worktrees,
+        local_branches=local_branches,
+    )
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -368,38 +412,16 @@ def main(
     git: GitRunner = git_runner if git_runner is not None else _default_git_runner
     repo_path = str(pathlib.Path(args.path))
 
-    _run_git(git, ["git", "fetch", "--prune", "origin"], repo_path)
     remote_url = _run_git(git, ["git", "remote", "get-url", "origin"], repo_path)
     repo = _parse_owner_repo(remote_url)
     default_branch = load_repo_config(repo_path).default_branch
-    tickets = _read_default_branch_tickets(repo_path, default_branch, git)
-
-    claim_branches = tuple(client.list_claim_branches(repo))
-    ticket_branches = tuple(client.list_branches(repo, "ticket/"))
-    open_pulls = tuple(
-        OpenPull(number=num, head=head) for num, head in client.list_open_pulls(repo)
-    )
-    escalation_issues = tuple(
-        EscalationIssue(number=int(item["number"]), title=str(item.get("title", "")))
-        for item in client.list_open_issues(repo, "escalation")
-        if isinstance(item, dict) and "number" in item
-    )
-
-    worktrees: tuple[Worktree, ...] = ()
-    local_branches: tuple[LocalBranch, ...] = ()
-    if not args.remote_only:
-        pushed_cache: dict[str, bool] = {}
-        worktrees = _read_local_worktrees(git, repo_path, pushed_cache)
-        local_branches = _read_local_branches(git, repo_path, pushed_cache)
-
-    world = PruneWorld(
-        tickets=tickets,
-        claim_branches=claim_branches,
-        ticket_branches=ticket_branches,
-        open_pulls=open_pulls,
-        escalation_issues=escalation_issues,
-        worktrees=worktrees,
-        local_branches=local_branches,
+    world = gather_prune_world(
+        repo_path,
+        repo,
+        default_branch,
+        client,
+        git,
+        remote_only=args.remote_only,
     )
     plan = (
         plan_release(world, release_target[0], release_target[1])

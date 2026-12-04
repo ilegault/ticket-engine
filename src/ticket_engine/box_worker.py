@@ -85,6 +85,10 @@ can be seen:
   environment when `(HEAD, env fingerprint)` changes, caching the result in
   `box_readiness.json`, and `_write_status` manages one `engine:box-alert`
   issue per not-ready repo, closing it when the repo becomes ready.
+- Ticket 120 (ADR 0016 rule 2): `BoxLoop._do_prune` runs `gather_prune_world`,
+  `plan_prune`, and `apply_plan` once every 24 hours per repo, logging the
+  summary and any failures locally and recording the timestamp in
+  `prune_ledger.json`.
 """
 from __future__ import annotations
 
@@ -99,6 +103,7 @@ import pathlib
 import re
 import sys
 import time
+import urllib.error
 from collections.abc import Callable
 
 import ticket_engine
@@ -112,6 +117,7 @@ from ticket_engine.box_core import (
     CloseAlert,
     EscalateFixes,
     FixCI,
+    PruneRepo,
     RaiseAlert,
     RepoFacts,
     ResumeClaim,
@@ -150,6 +156,8 @@ from ticket_engine.local_worker import (
     _load_tickets_from_path,
 )
 from ticket_engine.parser import Ticket
+from ticket_engine.prune import plan_prune, render_prune_plan
+from ticket_engine.prune_command import apply_plan, gather_prune_world
 from ticket_engine.repo_env import (
     default_command_runner,
     ensure_repo_env,
@@ -166,6 +174,7 @@ _LEDGER_FILENAME = "box_ledger.json"
 _PAUSE_FILENAME = "box_pause.json"
 _BOX_REPOS_FILENAME = "box_repos.json"
 _FIX_ATTEMPTS_FILENAME = FIX_ATTEMPTS_FILENAME
+_PRUNE_LEDGER_FILENAME = "prune_ledger.json"
 _READINESS_FILENAME = "box_readiness.json"
 _LEDGER_WINDOW_HOURS = 24
 _AUTH_RETRY_HOURS = 1
@@ -650,6 +659,7 @@ class BoxLoop:
             running_commit=self._running_commit(),
             bad_commit=str(self._read_launcher_state().get("bad_commit", "")),
             not_ready=self._not_ready,
+            last_prune=self._read_prune_ledger(),
         )
 
     def _collect_open_prs(
@@ -703,6 +713,8 @@ class BoxLoop:
             self._sleep(max((step.until - world.now).total_seconds(), 0.0))
         elif isinstance(step, UpdateEngine):
             self._do_update_engine(step)
+        elif isinstance(step, PruneRepo):
+            self._do_prune(world, step)
         elif isinstance(step, FixCI):
             self._do_fix_ci(world, step)
         elif isinstance(step, EscalateFixes):
@@ -743,6 +755,54 @@ class BoxLoop:
         )
         logger.info("engine updated to %s; exiting %d", step.commit, _ENGINE_UPDATED_EXIT_CODE)
         self._exit(_ENGINE_UPDATED_EXIT_CODE)
+
+    def _do_prune(self, world: BoxWorld, step: PruneRepo) -> None:
+        """Prune resolved leftovers for `step.repo` and record the prune time locally."""
+        self._on_step(f"pruning {step.repo}")
+        entry = self._entry_for(step.repo)
+        default_branch = next(
+            (r.config.default_branch for r in world.repos if r.repo == step.repo),
+            load_repo_config(pathlib.Path(entry.path)).default_branch,
+        )
+
+        def prune_git_runner(
+            args: list[str],
+            cwd: str | None = None,
+            env: dict[str, str] | None = None,
+            timeout: float | None = None,
+        ) -> tuple[int, str]:
+            return self._git_runner(args, cwd, env)
+
+        try:
+            prune_world = gather_prune_world(
+                entry.path,
+                step.repo,
+                default_branch,
+                self.github_client,
+                prune_git_runner,
+                remote_only=False,
+            )
+            plan = plan_prune(prune_world)
+            failures = apply_plan(
+                plan,
+                step.repo,
+                self.github_client,
+                git_runner=prune_git_runner,
+                repo_path=entry.path,
+            )
+            logger.info(
+                "Prune %s:\n%s",
+                step.repo,
+                render_prune_plan(plan, applied=True).rstrip(),
+            )
+            for line in failures:
+                logger.error("Prune %s: %s", step.repo, line)
+        except urllib.error.HTTPError as exc:
+            logger.error("Prune %s failed: HTTP %d", step.repo, exc.code)
+        except (urllib.error.URLError, OSError, ValueError, RuntimeError) as exc:
+            logger.error("Prune %s failed: %s", step.repo, type(exc).__name__)
+        finally:
+            self._record_prune(step.repo, world.now)
 
     def _report_rollback(self, world: BoxWorld) -> None:
         """Raise one alert for a rollback the launcher recorded, then mark it reported."""
@@ -1140,6 +1200,44 @@ class BoxLoop:
         data[key] = {"attempts": attempts, "escalated": True}
         self._write_fix_attempts(data)
 
+    def _prune_ledger_path(self) -> pathlib.Path:
+        return pathlib.Path(self.config.logs_dir) / _PRUNE_LEDGER_FILENAME
+
+    def _read_prune_ledger(self) -> dict[str, datetime.datetime]:
+        path = self._prune_ledger_path()
+        if not path.is_file():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning("Failed to read prune ledger %s: %s", path, exc)
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        result: dict[str, datetime.datetime] = {}
+        for repo, raw_ts in data.items():
+            if isinstance(repo, str):
+                dt = _parse_iso(raw_ts)
+                if dt is not None:
+                    result[repo] = dt
+        return result
+
+    def _record_prune(self, repo: str, pruned_at: datetime.datetime) -> None:
+        path = self._prune_ledger_path()
+        raw: dict[str, str] = {}
+        if path.is_file():
+            try:
+                loaded = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    raw = {
+                        str(k): str(v) for k, v in loaded.items() if isinstance(k, str)
+                    }
+            except (OSError, json.JSONDecodeError):
+                raw = {}
+        raw[repo] = pruned_at.astimezone(datetime.UTC).isoformat()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(raw), encoding="utf-8")
+
 
 # ------------------------------------------------------------------
 # Module-level helpers
@@ -1209,6 +1307,8 @@ def _describe_step(step: object) -> str:
         return f"resume {step.repo} #{step.ticket_number:02d}"
     if isinstance(step, UpdateEngine):
         return f"update engine to {step.commit[:7]}"
+    if isinstance(step, PruneRepo):
+        return f"prune {step.repo}"
     if isinstance(step, FixCI):
         return f"fix CI {step.repo} #{step.ticket_number:02d} (PR {step.pr_number})"
     if isinstance(step, EscalateFixes):
