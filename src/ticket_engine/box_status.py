@@ -61,7 +61,8 @@ _IDENT_RE = re.compile(r"^[\w.-]+$")
 _ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z$")
 _STEP_RE = re.compile(
     r"^(?:none|implementing|waiting for quota"
-    r"|pre-push gate red \(resume \d+/\d+\)|fixing CI \(\d+/\d+\))$"
+    r"|pre-push gate red \(resume \d+/\d+\)|fixing CI \(\d+/\d+\)"
+    r"|pruning [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$"
 )
 _LAST_PR_RE = re.compile(r"^([\w.-]+/[\w.-]+) #(\d+), PR #(\d+), (.+)$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
@@ -174,7 +175,8 @@ class BoxStatus:
     """Snapshot of the box worker's current operational heartbeat.
 
     `step` is one of `none`, `implementing`, `waiting for quota`,
-    `pre-push gate red (resume <n>/<m>)`, `fixing CI (<n>/<m>)`. `starts` is
+    `pre-push gate red (resume <n>/<m>)`, `fixing CI (<n>/<m>)`,
+    `pruning <owner>/<repo>`. `starts` is
     `(repo, starts in the last 24 h, daily_cap)` per repo.
     """
 

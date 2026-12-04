@@ -23,6 +23,7 @@ from ticket_engine.box_core import (
     CloseAlert,
     EscalateFixes,
     FixCI,
+    PruneRepo,
     RaiseAlert,
     ResumeClaim,
     UpdateEngine,
@@ -74,9 +75,16 @@ def make_world(
     engine_head: str = "",
     running_commit: str = "",
     bad_commit: str = "",
+    last_prune: dict[str, datetime.datetime] | None = None,
 ) -> BoxWorld:
+    repo_list = repos if repos is not None else []
+    effective_last_prune = (
+        last_prune
+        if last_prune is not None
+        else {r.repo: now for r in repo_list}
+    )
     return BoxWorld(
-        repos=repos if repos is not None else [],
+        repos=repo_list,
         starts_24h=starts_24h if starts_24h is not None else {},
         concurrency=concurrency,
         quota_first_failure=quota_first_failure,
@@ -92,6 +100,7 @@ def make_world(
         engine_head=engine_head,
         running_commit=running_commit,
         bad_commit=bad_commit,
+        last_prune=effective_last_prune,
     )
 
 
@@ -946,3 +955,64 @@ def test_bad_commit_is_not_updated_to() -> None:
         bad_commit=_NEW,
     )
     assert not isinstance(BoxCore.next_step(world), UpdateEngine)
+
+
+def test_prune_step_is_chosen_once_a_day_per_repo() -> None:
+    now = datetime.datetime(2026, 11, 20, 12, 0, tzinfo=datetime.UTC)
+    repo_a = BoxRepo(
+        repo="org/repo-a",
+        tickets=[],
+        config=RepoConfig(),
+        paused=False,
+        claims={},
+        open_prs=[],
+    )
+    repo_b = BoxRepo(
+        repo="org/repo-b",
+        tickets=[],
+        config=RepoConfig(),
+        paused=False,
+        claims={},
+        open_prs=[],
+    )
+    world_due = make_world(
+        now=now,
+        repos=[repo_a, repo_b],
+        last_status_write=now - datetime.timedelta(minutes=5),
+        last_prune={
+            "org/repo-a": now - datetime.timedelta(hours=2),
+            "org/repo-b": now - datetime.timedelta(hours=25),
+        },
+    )
+    assert BoxCore.next_step(world_due) == PruneRepo(repo="org/repo-b")
+
+    world_recent = make_world(
+        now=now,
+        repos=[repo_a, repo_b],
+        last_status_write=now - datetime.timedelta(minutes=5),
+        last_prune={
+            "org/repo-a": now - datetime.timedelta(hours=2),
+            "org/repo-b": now - datetime.timedelta(hours=2),
+        },
+    )
+    assert not isinstance(BoxCore.next_step(world_recent), PruneRepo)
+
+
+def test_prune_step_runs_while_waiting_for_quota() -> None:
+    now = datetime.datetime(2026, 11, 20, 12, 0, tzinfo=datetime.UTC)
+    repo_a = BoxRepo(
+        repo="org/repo-a",
+        tickets=[],
+        config=RepoConfig(),
+        paused=False,
+        claims={},
+        open_prs=[],
+    )
+    world = make_world(
+        now=now,
+        repos=[repo_a],
+        last_status_write=now - datetime.timedelta(minutes=5),
+        quota_retry_at=now + datetime.timedelta(hours=1),
+        last_prune={},
+    )
+    assert BoxCore.next_step(world) == PruneRepo(repo="org/repo-a")

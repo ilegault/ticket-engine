@@ -1,6 +1,6 @@
 # 120: The box prunes each listed repo once a day
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Runner:** any
 
@@ -43,11 +43,11 @@ Tests: box core tests are pure `BoxWorld` snapshots; box worker tests use the ex
 
 ## Acceptance criteria
 
-- [ ] Test `test_prune_step_is_chosen_once_a_day_per_repo` in `tests/test_box_core.py`: two repos, one pruned 2 hours ago and one 25 hours ago → `PruneRepo` for the second; both pruned 2 hours ago → no `PruneRepo`.
-- [ ] Test `test_prune_step_runs_while_waiting_for_quota` in `tests/test_box_core.py`: `quota_retry_at` in the future and a repo due for pruning → `PruneRepo`, not `Wait`.
-- [ ] Test `test_box_prune_deletes_a_resolved_claim_and_closes_its_escalation_issue` in `tests/test_box_worker.py`: a resolved ticket with a claim and an open escalation issue → the fake GitHub client sees `comment_on_issue`, `close_issue` and `delete_branch` for the claim; no `create_issue` or `update_issue_body` call carries prune text.
-- [ ] Test `test_box_prune_time_survives_a_restart` in `tests/test_box_worker.py`: a second loop built on the same `logs_dir` does not prune the same repo again within 24 hours.
-- [ ] Test `test_box_prune_never_touches_an_escalated_ticket` in `tests/test_box_worker.py`: a ticket with an open escalation issue keeps its claim, branch and issue.
+- [x] Test `test_prune_step_is_chosen_once_a_day_per_repo` in `tests/test_box_core.py`: two repos, one pruned 2 hours ago and one 25 hours ago → `PruneRepo` for the second; both pruned 2 hours ago → no `PruneRepo`.
+- [x] Test `test_prune_step_runs_while_waiting_for_quota` in `tests/test_box_core.py`: `quota_retry_at` in the future and a repo due for pruning → `PruneRepo`, not `Wait`.
+- [x] Test `test_box_prune_deletes_a_resolved_claim_and_closes_its_escalation_issue` in `tests/test_box_worker.py`: a resolved ticket with a claim and an open escalation issue → the fake GitHub client sees `comment_on_issue`, `close_issue` and `delete_branch` for the claim; no `create_issue` or `update_issue_body` call carries prune text.
+- [x] Test `test_box_prune_time_survives_a_restart` in `tests/test_box_worker.py`: a second loop built on the same `logs_dir` does not prune the same repo again within 24 hours.
+- [x] Test `test_box_prune_never_touches_an_escalated_ticket` in `tests/test_box_worker.py`: a ticket with an open escalation issue keeps its claim, branch and issue.
 
 ## Out of scope
 
@@ -64,3 +64,7 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+Summary (2026-12-04):
+- Added `PruneRepo(repo: str)`, `BoxWorld.last_prune`, and rule 1c (once every 24 hours per repo, after `UpdateEngine` and before quota `Wait`) in `src/ticket_engine/box_core.py` (covered by `test_prune_step_is_chosen_once_a_day_per_repo` and `test_prune_step_runs_while_waiting_for_quota`).
+- Extracted `gather_prune_world(...)` in `src/ticket_engine/prune_command.py`, added `pruning <owner>/<repo>` to `box_status._STEP_RE`, and wired `BoxLoop._do_prune` and `prune_ledger.json` in `src/ticket_engine/box_worker.py` (covered by `test_box_prune_deletes_a_resolved_claim_and_closes_its_escalation_issue`, `test_box_prune_time_survives_a_restart`, and `test_box_prune_never_touches_an_escalated_ticket`).
