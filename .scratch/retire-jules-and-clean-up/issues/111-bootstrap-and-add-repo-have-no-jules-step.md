@@ -1,6 +1,6 @@
 # 111: Bootstrap and `add-repo` have no Jules step
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Runner:** any
 
@@ -51,12 +51,12 @@ repo copies, as now; bootstrap runs twice to prove the second run changes nothin
 
 ## Acceptance criteria
 
-- [ ] Test `test_adopt_never_writes_a_dispatch_caller` in `tests/test_bootstrap_adopt.py`: adopting a fixture repo copy writes no `.github/workflows/dispatch.yml`, and a second adopt run plans no change.
-- [ ] Test `test_new_repo_has_no_dispatch_caller_and_no_jules_keys` in `tests/test_bootstrap_new.py`: `new` writes no `dispatch.yml`, and the written `.ticket-engine.toml` contains no `jules` (any case).
-- [ ] Test `test_required_secrets_are_only_the_pipeline_token` in `tests/test_bootstrap_github.py`: `REQUIRED_SECRETS == ("PIPELINE_TOKEN",)` and `github_setup(...)` plans no `SetSecretOp` for `JULES_API_KEY`.
-- [ ] Test `test_add_repo_has_no_jules_flag_or_step` in `tests/test_add_repo.py`: `main(["owner/repo", "--no-jules", "--check"])` exits with argparse's usage error (code 2), and `StepKind` has no member `jules_script`.
-- [ ] Test `test_config_upgrade_leaves_jules_enabled_alone` in `tests/test_add_repo.py`: `config_upgrade` on a config containing `jules_enabled = true` and missing `python_version` returns text whose `jules_enabled = true` line is unchanged and which adds `python_version`.
-- [ ] Existing tests still pass. (no test: CI's full suite)
+- [x] Test `test_adopt_never_writes_a_dispatch_caller` in `tests/test_bootstrap_adopt.py`: adopting a fixture repo copy writes no `.github/workflows/dispatch.yml`, and a second adopt run plans no change.
+- [x] Test `test_new_repo_has_no_dispatch_caller_and_no_jules_keys` in `tests/test_bootstrap_new.py`: `new` writes no `dispatch.yml`, and the written `.ticket-engine.toml` contains no `jules` (any case).
+- [x] Test `test_required_secrets_are_only_the_pipeline_token` in `tests/test_bootstrap_github.py`: `REQUIRED_SECRETS == ("PIPELINE_TOKEN",)` and `github_setup(...)` plans no `SetSecretOp` for `JULES_API_KEY`.
+- [x] Test `test_add_repo_has_no_jules_flag_or_step` in `tests/test_add_repo.py`: `main(["owner/repo", "--no-jules", "--check"])` exits with argparse's usage error (code 2), and `StepKind` has no member `jules_script`.
+- [x] Test `test_config_upgrade_leaves_jules_enabled_alone` in `tests/test_add_repo.py`: `config_upgrade` on a config containing `jules_enabled = true` and missing `python_version` returns text whose `jules_enabled = true` line is unchanged and which adds `python_version`.
+- [x] Existing tests still pass. (no test: CI's full suite)
 
 ## Out of scope
 
@@ -74,3 +74,5 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+2026-12-04: Removed Jules wiring from `bootstrap.py` (`caller_dispatch_workflow`, `dispatch_workflow_content`, `JULES_API_KEY` from `REQUIRED_SECRETS`, `_build_jules_setup_script`, `jules_setup_script`, Jules config keys in `ENGINE_CONFIG_TEMPLATE`, and Jules wording in templates) and `add_repo.py` (`--no-jules`, `no_jules` parameters, `StepKind.jules_script`, `apply_jules_script`, and `jules_enabled` handling in `config_upgrade`). Verified with `ruff check .`, `python scripts/check_tests_first.py`, and 164 passing tests across `test_bootstrap_adopt.py`, `test_bootstrap_new.py`, `test_bootstrap_github.py`, `test_add_repo.py`, and `test_config.py`.

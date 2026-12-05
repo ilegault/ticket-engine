@@ -5,8 +5,7 @@ WHY THIS EXISTS
 ADR 0009 rule 1: `add-repo owner/name` is an engine console command run on the
 developer's PC. It acts through the developer's own `gh` login (repo admin), so it
 needs no new token. It is idempotent: it applies only what is missing, and
-`--check` prints what it would do and changes nothing. `--no-jules` marks a repo
-whose suite cannot pass on Linux.
+`--check` prints what it would do and changes nothing.
 
 ADR 0009 rule 2: Applies settings, labels, secrets from secrets.env, and permission
 to use the engine's workflows (ticket 64).
@@ -259,7 +258,6 @@ class StepKind(str, Enum):
     list_pr = "list_pr"
     wait_adopt = "wait_adopt"
     dry_run = "dry_run"
-    jules_script = "jules_script"
 
 
 Step = (
@@ -280,7 +278,7 @@ class AddRepoPlan:
     steps: list[Step]
 
 
-def config_upgrade(text: str, no_jules: bool) -> str | None:
+def config_upgrade(text: str) -> str | None:
     """Pure text edit upgrading .ticket-engine.toml. Returns None if no changes needed."""
     try:
         parsed = tomllib.loads(text)
@@ -289,19 +287,9 @@ def config_upgrade(text: str, no_jules: bool) -> str | None:
 
     lines = text.splitlines(keepends=True)
     new_lines: list[str] = []
-    has_jules_enabled_line = False
 
     for line in lines:
         if re.match(r"^\s*box_enabled\s*=", line):
-            continue
-        if re.match(r"^\s*jules_enabled\s*=", line):
-            has_jules_enabled_line = True
-            if no_jules:
-                nl = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
-                indent = re.match(r"^(\s*)", line).group(1)
-                new_lines.append(f"{indent}jules_enabled = false{nl}")
-            else:
-                new_lines.append(line)
             continue
         new_lines.append(line)
 
@@ -310,8 +298,6 @@ def config_upgrade(text: str, no_jules: bool) -> str | None:
         lines_to_append.append('python_version = "3.12"')
     if "install" not in parsed:
         lines_to_append.append('install = "pip install -e .[dev]"')
-    if "jules_enabled" not in parsed and not has_jules_enabled_line:
-        lines_to_append.append("jules_enabled = false" if no_jules else "jules_enabled = true")
 
     result_text = "".join(new_lines)
     if lines_to_append:
@@ -326,7 +312,7 @@ def config_upgrade(text: str, no_jules: bool) -> str | None:
     return result_text
 
 
-def plan_add_repo(facts: RepoFacts, no_jules: bool) -> AddRepoPlan:
+def plan_add_repo(facts: RepoFacts) -> AddRepoPlan:
     """Compute the AddRepoPlan from facts. Pure function."""
     if not facts.pipeline_token_ok:
         blocked = (
@@ -341,7 +327,6 @@ def plan_add_repo(facts: RepoFacts, no_jules: bool) -> AddRepoPlan:
     python_version = "3.12"
     system_libraries: list[str] = []
     install = "pip install -e .[dev]"
-    config_jules = True
 
     if facts.config_content is not None:
         try:
@@ -349,7 +334,6 @@ def plan_add_repo(facts: RepoFacts, no_jules: bool) -> AddRepoPlan:
             python_version = cfg.get("python_version", "3.12")
             system_libraries = cfg.get("system_libraries", [])
             install = cfg.get("install", "pip install -e .[dev]")
-            config_jules = cfg.get("jules_enabled", True)
         except tomllib.TOMLDecodeError:
             logger.warning("Failed to parse config_content in plan_add_repo")
 
@@ -381,7 +365,7 @@ def plan_add_repo(facts: RepoFacts, no_jules: bool) -> AddRepoPlan:
         if not facts.adopt_pr_open:
             steps.append(StepKind.adopt_pr)
     else:
-        if not facts.adopt_pr_open and config_upgrade(facts.config_content, no_jules) is not None:
+        if not facts.adopt_pr_open and config_upgrade(facts.config_content) is not None:
             steps.append(StepKind.upgrade_pr)
 
     # 4. list_pr
@@ -404,10 +388,6 @@ def plan_add_repo(facts: RepoFacts, no_jules: bool) -> AddRepoPlan:
 
     # 7. dry_run
     steps.append(StepKind.dry_run)
-
-    # 8. jules_script
-    if not no_jules and config_jules is not False:
-        steps.append(StepKind.jules_script)
 
     return AddRepoPlan(blocked=None, steps=steps)
 
@@ -556,7 +536,6 @@ def apply_adopt_pr(
     default_branch: str,
     gh: GhRunner,
     git: GitRunner,
-    no_jules: bool,
 ) -> int:
     """Clone target repo, create engine/add-repo branch, run adopt, and open PR."""
     tmp_dir = tempfile.mkdtemp()
@@ -577,7 +556,7 @@ def apply_adopt_pr(
         cfg_file = clone / ".ticket-engine.toml"
         if cfg_file.is_file():
             old_cfg = cfg_file.read_text(encoding="utf-8")
-            upgraded_cfg = config_upgrade(old_cfg, no_jules)
+            upgraded_cfg = config_upgrade(old_cfg)
             if upgraded_cfg is not None:
                 cfg_file.write_text(upgraded_cfg, encoding="utf-8")
 
@@ -625,7 +604,6 @@ def apply_upgrade_pr(
     default_branch: str,
     gh: GhRunner,
     git: GitRunner,
-    no_jules: bool,
 ) -> int:
     """Clone target repo, create engine/add-repo branch, upgrade config, and open PR."""
     tmp_dir = tempfile.mkdtemp()
@@ -644,7 +622,7 @@ def apply_upgrade_pr(
         cfg_file = clone / ".ticket-engine.toml"
         if cfg_file.is_file():
             old_cfg = cfg_file.read_text(encoding="utf-8")
-            upgraded_cfg = config_upgrade(old_cfg, no_jules)
+            upgraded_cfg = config_upgrade(old_cfg)
             if upgraded_cfg is not None:
                 cfg_file.write_text(upgraded_cfg, encoding="utf-8")
 
@@ -826,24 +804,6 @@ def _print_still_for_you(
             print(f"- {item}")
 
 
-def apply_jules_script(
-    repo: str,
-    config_content: str | None,
-    *,
-    no_jules: bool = False,
-    no_box: bool = False,
-    list_pr_number: int | None = None,
-    engine_repo: str = "ilegault/ticket-engine",
-) -> int:
-    """No-op for StepKind.jules_script (ADR 0015); prints closing manual steps."""
-    _print_still_for_you(
-        list_pr_number=list_pr_number,
-        engine_repo=engine_repo,
-        no_box=no_box,
-    )
-    return 0
-
-
 def _lookup_pr_number(gh: GhRunner, repo: str, head: str) -> int | None:
     code, out = gh(
         ["pr", "list", "--repo", repo, "--head", head, "--state", "all", "--json", "number", "--jq", ".[0].number"]
@@ -869,7 +829,6 @@ def main(
     )
     parser.add_argument("repo", help="Target repo (owner/name)")
     parser.add_argument("--check", action="store_true", help="Print the plan and change nothing")
-    parser.add_argument("--no-jules", action="store_true", help="Mark repo as not supported on Jules Linux")
     parser.add_argument("--no-box", action="store_true", help="Do not enable the box for this repo in engine-repos.toml")
     parser.add_argument(
         "--secrets-file",
@@ -900,7 +859,7 @@ def main(
     client_probe = probe if probe is not None else GitHubClient(token=secrets["PIPELINE_TOKEN"])
 
     facts = gather_facts(args.repo, args.engine_repo, runner, client_probe)
-    plan = plan_add_repo(facts, no_jules=args.no_jules)
+    plan = plan_add_repo(facts)
 
     if args.check:
         if plan.blocked is not None:
@@ -911,7 +870,7 @@ def main(
             if wf not in ("gate.yml", "integrity.yml", "dispatch.yml"):
                 print(f"warning: workflow {wf} is not part of the gate; it can never be a required check")
 
-        if all(isinstance(s, StepKind) and s in (StepKind.dry_run, StepKind.jules_script) for s in plan.steps):
+        if plan.steps == [StepKind.dry_run]:
             print(f"Nothing to do: {args.repo} is fully wired.")
             return 0
 
@@ -933,7 +892,6 @@ def main(
     list_pr_number = facts.list_pr_number
     config_content = facts.config_content
     list_pr_created = False
-    printed_summary = False
     repo_name = args.repo.split("/")[-1]
 
     for step in plan.steps:
@@ -950,7 +908,6 @@ def main(
                     default_branch=facts.default_branch,
                     gh=runner,
                     git=git_runner,
-                    no_jules=args.no_jules,
                 )
                 if code != 0:
                     return code
@@ -964,7 +921,6 @@ def main(
                     default_branch=facts.default_branch,
                     gh=runner,
                     git=git_runner,
-                    no_jules=args.no_jules,
                 )
                 if code != 0:
                     return code
@@ -1023,27 +979,13 @@ def main(
             except StepFailedError as exc:
                 print(f"step failed: {exc.kind}: {exc.message}")
                 return 1
-        elif step == StepKind.jules_script:
-            if list_pr_number is None and (facts.list_pr_open or list_pr_created):
-                list_pr_number = _lookup_pr_number(runner, args.engine_repo, f"engine/add-{repo_name}")
-            apply_jules_script(
-                repo=args.repo,
-                config_content=config_content,
-                no_jules=args.no_jules,
-                no_box=args.no_box,
-                list_pr_number=list_pr_number,
-                engine_repo=args.engine_repo,
-            )
-            printed_summary = True
-
-    if not printed_summary:
-        if list_pr_number is None and (facts.list_pr_open or list_pr_created):
-            list_pr_number = _lookup_pr_number(runner, args.engine_repo, f"engine/add-{repo_name}")
-        _print_still_for_you(
-            list_pr_number=list_pr_number,
-            engine_repo=args.engine_repo,
-            no_box=args.no_box,
-        )
+    if list_pr_number is None and (facts.list_pr_open or list_pr_created):
+        list_pr_number = _lookup_pr_number(runner, args.engine_repo, f"engine/add-{repo_name}")
+    _print_still_for_you(
+        list_pr_number=list_pr_number,
+        engine_repo=args.engine_repo,
+        no_box=args.no_box,
+    )
 
     return 0
 
