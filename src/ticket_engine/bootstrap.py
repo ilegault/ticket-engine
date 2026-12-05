@@ -24,7 +24,7 @@ here. The ``run_adopt`` and ``run_new`` adapters read/write disk.
 
 ADR references: ADR 0001 (tests-first, gate scripts), ADR 0002 (no real names
 or IDs in public files, denylist enforcement), ADR 0010 (install keys and Python
-version declared in config, used by Jules setup script; ticket 54).
+version declared in config).
 """
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ description: >-
 # Ticket skill — engine pointer
 
 This repo uses the engine's runner-agnostic ticket skill.
-The dispatcher fetches the full skill from the engine when starting a Jules worker.
+The box passes the full skill from the engine when starting a worker.
 
 For manual reference the skill lives at:
 `src/ticket_engine/resources/ticket_skill.md` in `ilegault/ticket-engine`.
@@ -99,10 +99,8 @@ ENGINE_CONFIG_TEMPLATE = """\
 default_branch = "master"
 daily_cap = 10
 concurrency = 2
-jules_reserve = 10
 python_version = "3.12"
 install = "pip install -e .[dev]"
-jules_enabled = true
 """
 
 TICKET_TEMPLATE = """\
@@ -281,27 +279,6 @@ def render_planner_instructions(repo_name: str) -> str:
     return _PLANNER_INSTRUCTIONS_TEMPLATE.replace("{repo_name}", repo_name)
 
 
-def caller_dispatch_workflow(engine_version: str) -> str:
-    """Caller workflow that a target repo adds to invoke the engine's reusable dispatch workflow."""
-    return (
-        "name: Dispatch\n"
-        "\n"
-        "on:\n"
-        "  push:\n"
-        "    branches: [master, main]\n"
-        "  schedule:\n"
-        "    - cron: '0 * * * *'\n"
-        "  workflow_dispatch:\n"
-        "\n"
-        "jobs:\n"
-        "  dispatch:\n"
-        f"    uses: ilegault/ticket-engine/.github/workflows/dispatch.yml@{engine_version}\n"
-        "    secrets:\n"
-        "      PIPELINE_TOKEN: ${{ secrets.PIPELINE_TOKEN }}\n"
-        "      JULES_API_KEY: ${{ secrets.JULES_API_KEY }}\n"
-    )
-
-
 def caller_integrity_workflow(engine_version: str) -> str:
     """Caller workflow that a target repo adds to invoke the engine's reusable integrity workflow."""
     return (
@@ -348,9 +325,9 @@ _CONTEXT_MD_TEMPLATE = """\
 | Term | Definition |
 |---|---|
 | **frontier** | The set of tickets that are `ready-for-agent` with all dependencies done |
-| **claim** | A Jules session holding an in-progress ticket |
-| **worker** | A Jules session assigned to implement one ticket |
-| **dispatcher** | The engine workflow that starts workers and merges approved PRs |
+| **claim** | A `claim/<effort>/<NN>` branch holding an in-progress ticket |
+| **worker** | The box or a hand session assigned to implement one ticket |
+| **dispatcher** | The box, which starts workers on frontier tickets |
 | **verdict** | The integrity gate's decision: `pass`, `fail`, or `hold` |
 | **merge hold** | A PR that passed the gate but requires human review before merge |
 | **escalation** | A ticket/PR flagged for developer or stronger-model attention |
@@ -493,7 +470,6 @@ class AdoptInput:
     canonical_tests_first_content: str     # engine's canonical version
     agents_md_content: str | None          # existing AGENTS.md or None
     engine_config_content: str | None      # existing .ticket-engine.toml or None
-    dispatch_workflow_content: str | None  # existing .github/workflows/dispatch.yml or None
     integrity_workflow_content: str | None
     ticket_template_content: str | None    # existing .github/ISSUE_TEMPLATE/ticket.md or None
     public_files: dict[str, str]           # rel-path -> content for PII scan
@@ -652,12 +628,6 @@ def adopt(inp: AdoptInput) -> AdoptResult:
 
     # --- Criterion 3b: caller workflows ---
     _handle_template_file(
-        ".github/workflows/dispatch.yml",
-        caller_dispatch_workflow(inp.engine_version),
-        inp.dispatch_workflow_content,
-        result,
-    )
-    _handle_template_file(
         ".github/workflows/integrity.yml",
         caller_integrity_workflow(inp.engine_version),
         inp.integrity_workflow_content,
@@ -784,9 +754,6 @@ def run_adopt(
         canonical_tests_first_content=canonical_tests_first_content,
         agents_md_content=_read_optional(repo / "AGENTS.md"),
         engine_config_content=_read_optional(repo / ".ticket-engine.toml"),
-        dispatch_workflow_content=_read_optional(
-            repo / ".github" / "workflows" / "dispatch.yml"
-        ),
         integrity_workflow_content=_read_optional(
             repo / ".github" / "workflows" / "integrity.yml"
         ),
@@ -868,10 +835,6 @@ def new(inp: NewInput) -> NewResult:
 
     # Caller workflows
     result.writes.append(FileWrite(
-        path=".github/workflows/dispatch.yml",
-        content=caller_dispatch_workflow(inp.engine_version),
-    ))
-    result.writes.append(FileWrite(
         path=".github/workflows/integrity.yml",
         content=caller_integrity_workflow(inp.engine_version),
     ))
@@ -945,10 +908,10 @@ def run_new(
 # GitHub side -- operation types (pure; no I/O, no secret values)
 # ---------------------------------------------------------------------------
 
-# The three secrets every target repo must have.  The core schedules
-# SetSecretOp for any that are missing; the adapter supplies the values from
+# The secret every target repo must have.  The core schedules
+# SetSecretOp if it is missing; the adapter supplies the value from
 # secrets.env -- values are never handled by the core (ADR 0002).
-REQUIRED_SECRETS: tuple[str, ...] = ("JULES_API_KEY", "PIPELINE_TOKEN")
+REQUIRED_SECRETS: tuple[str, ...] = ("PIPELINE_TOKEN",)
 
 # Labels created on the target repo so the dispatcher can tag PRs.
 _REQUIRED_LABELS: tuple[dict, ...] = (
@@ -1026,33 +989,7 @@ class GitHubSetupInput:
 @dataclass
 class GitHubSetupResult:
     operations: list
-    jules_setup_script: str
     manual_steps: list[str]
-
-
-def _build_jules_setup_script(
-    python_version: str, install: str, system_libraries: list[str]
-) -> str:
-    nl = chr(10)
-    lines = [
-        "#!/usr/bin/env bash",
-        "# Jules environment setup -- generated by ticket-engine bootstrap.",
-        "# Paste this into the Jules session environment setup field.",
-        "set -euo pipefail",
-        "",
-        f"# Python {python_version}",
-        f"pyenv install {python_version} --skip-existing",
-        f"pyenv local {python_version}",
-        "",
-    ]
-    if system_libraries:
-        lines.append("# System libraries")
-        libs = " ".join(system_libraries)
-        lines.append(f"apt-get install -y {libs}")
-        lines.append("")
-    lines.append("# Install project")
-    lines.append(install)
-    return nl.join(lines) + nl
 
 
 def _build_manual_steps() -> list[str]:
@@ -1107,7 +1044,6 @@ def github_setup(inp: GitHubSetupInput) -> GitHubSetupResult:
                 description=label["description"],
             ))
 
-    script = _build_jules_setup_script(inp.python_version, inp.install, inp.system_libraries)
     steps = _build_manual_steps()
 
-    return GitHubSetupResult(operations=ops, jules_setup_script=script, manual_steps=steps)
+    return GitHubSetupResult(operations=ops, manual_steps=steps)

@@ -42,7 +42,6 @@ def _base_adopt_input(**overrides) -> AdoptInput:
         "canonical_tests_first_content": _ENGINE_TESTS_FIRST,
         "agents_md_content": None,
         "engine_config_content": None,
-        "dispatch_workflow_content": None,
         "integrity_workflow_content": None,
         "ticket_template_content": None,
         "public_files": {},
@@ -107,13 +106,6 @@ def test_new_mode_produces_engine_config():
     assert "default_branch" in content
 
 
-def test_new_mode_produces_caller_dispatch_workflow():
-    result = new(_new_input())
-    content = _written(result, ".github/workflows/dispatch.yml")
-    assert "v0.1.0" in content
-    assert "ticket-engine" in content
-
-
 def test_new_mode_produces_caller_integrity_workflow():
     result = new(_new_input())
     content = _written(result, ".github/workflows/integrity.yml")
@@ -167,7 +159,6 @@ def test_new_mode_tree_is_complete_list():
         "CONTEXT.md",
         "docs/adr/0001-tests-first.md",
         ".ticket-engine.toml",
-        ".github/workflows/dispatch.yml",
         ".github/workflows/integrity.yml",
         ".github/workflows/ci.yml",
         ".github/ISSUE_TEMPLATE/ticket.md",
@@ -189,7 +180,7 @@ def test_run_new_adapter_writes_all_files_to_disk(tmp_path):
     assert (tmp_path / "CONTEXT.md").exists()
     assert (tmp_path / "docs" / "adr" / "0001-tests-first.md").exists()
     assert (tmp_path / ".ticket-engine.toml").exists()
-    assert (tmp_path / ".github" / "workflows" / "dispatch.yml").exists()
+    assert not (tmp_path / ".github" / "workflows" / "dispatch.yml").exists()
     assert (tmp_path / ".github" / "workflows" / "integrity.yml").exists()
     assert (tmp_path / ".github" / "workflows" / "ci.yml").exists()
     assert (tmp_path / ".github" / "ISSUE_TEMPLATE" / "ticket.md").exists()
@@ -310,7 +301,6 @@ def test_new_mode_generated_tree_matches_expected_paths():
         "CONTEXT.md",
         "docs/adr/0001-tests-first.md",
         ".ticket-engine.toml",
-        ".github/workflows/dispatch.yml",
         ".github/workflows/integrity.yml",
         ".github/workflows/ci.yml",
         ".github/ISSUE_TEMPLATE/ticket.md",
@@ -344,7 +334,6 @@ def test_adopt_second_run_preserves_planner_instructions_idempotency():
         repo_name="beta",
         planner_instructions_content=written1.get(_PLANNER_INSTRUCTIONS_PATH),
         engine_config_content=written1.get(".ticket-engine.toml"),
-        dispatch_workflow_content=written1.get(".github/workflows/dispatch.yml"),
         integrity_workflow_content=written1.get(".github/workflows/integrity.yml"),
         gate_workflow_content=written1.get(".github/workflows/gate.yml"),
         ticket_template_content=written1.get(".github/ISSUE_TEMPLATE/ticket.md"),
@@ -399,3 +388,11 @@ def test_new_writes_the_gate_caller_workflow():
     assert content == caller_gate_workflow("v1")
     assert "jobs:\n  gate:\n" in content
     assert "ilegault/ticket-engine/.github/workflows/gate.yml@v1" in content
+
+
+def test_new_repo_has_no_dispatch_caller_and_no_jules_keys():
+    result = new(_new_input(engine_version="v1"))
+    written_paths = {w.path for w in result.writes}
+    assert ".github/workflows/dispatch.yml" not in written_paths
+    toml_content = _written(result, ".ticket-engine.toml")
+    assert "jules" not in toml_content.lower()

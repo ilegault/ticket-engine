@@ -74,11 +74,10 @@ def test_all_three_secrets_scheduled_when_all_missing():
 
 
 def test_existing_secret_not_rescheduled():
-    result = github_setup(_base_input(existing_secret_names=["JULES_API_KEY"]))
+    result = github_setup(_base_input(existing_secret_names=["PIPELINE_TOKEN"]))
     secret_ops = _ops_of(result, SetSecretOp)
     scheduled_names = {op.name for op in secret_ops}
-    assert "JULES_API_KEY" not in scheduled_names
-    assert "PIPELINE_TOKEN" in scheduled_names
+    assert "PIPELINE_TOKEN" not in scheduled_names
 
 
 def test_all_secrets_present_zero_secret_ops():
@@ -95,7 +94,7 @@ def test_set_secret_op_carries_name_only_not_value():
 
 
 def test_required_secrets_are_the_two_expected_keys():
-    assert set(REQUIRED_SECRETS) == {"JULES_API_KEY", "PIPELINE_TOKEN"}
+    assert set(REQUIRED_SECRETS) == {"PIPELINE_TOKEN"}
 
 
 
@@ -205,31 +204,8 @@ def test_create_label_op_has_name_color_description():
 
 
 # ---------------------------------------------------------------------------
-# Criterion 4: Jules setup script and manual steps
+# Criterion 4: manual steps
 # ---------------------------------------------------------------------------
-
-def test_jules_setup_script_contains_python_version():
-    result = github_setup(_base_input(python_version="3.11"))
-    assert "3.11" in result.jules_setup_script
-
-
-def test_jules_setup_script_contains_system_libraries():
-    result = github_setup(_base_input(system_libraries=["libssl-dev", "libffi-dev"]))
-    assert "libssl-dev" in result.jules_setup_script
-    assert "libffi-dev" in result.jules_setup_script
-
-
-def test_jules_setup_script_is_shell_script():
-    result = github_setup(_base_input())
-    script = result.jules_setup_script
-    assert "bash" in script or "sh" in script or script.startswith("#")
-
-
-def test_jules_setup_script_uses_the_declared_install():
-    result = github_setup(_base_input(install="pip install -r requirements.txt"))
-    assert "pip install -r requirements.txt" in result.jules_setup_script
-    assert "2>/dev/null" not in result.jules_setup_script
-
 
 def test_manual_steps_checklist_not_empty():
     result = github_setup(_base_input())
@@ -276,3 +252,10 @@ def test_operations_list_contains_only_known_op_types():
              EnableSecretScanningOp, EnablePushProtectionOp, CreateRulesetOp)
     for op in result.operations:
         assert isinstance(op, known), f"Unknown op type: {type(op)!r}"
+
+
+def test_required_secrets_are_only_the_pipeline_token():
+    assert REQUIRED_SECRETS == ("PIPELINE_TOKEN",)
+    result = github_setup(_base_input(existing_secret_names=[]))
+    secret_ops = [op for op in result.operations if isinstance(op, SetSecretOp)]
+    assert [op.name for op in secret_ops] == ["PIPELINE_TOKEN"]
