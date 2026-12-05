@@ -48,6 +48,15 @@ PUBLIC_LINE_PATTERNS: tuple[re.Pattern[str], ...] = (
     ),
     re.compile(r"^Paused until: (none|\d{4}-\d{2}-\d{2} \d{1,2}:\d{2} (?:AM|PM) (?:CDT|CST))$"),
     re.compile(r"^Not ready: .+$"),
+    re.compile(
+        r"^Needs you \(stale claims\): (none|[\w.-]+/[\w.-]+ #\d+ since "
+        r"\d{4}-\d{2}-\d{2} \d{1,2}:\d{2} (?:AM|PM) (?:CDT|CST)"
+        r"(, [\w.-]+/[\w.-]+ #\d+ since "
+        r"\d{4}-\d{2}-\d{2} \d{1,2}:\d{2} (?:AM|PM) (?:CDT|CST))*)$"
+    ),
+    re.compile(
+        r"^Paused by the circuit breaker: (none|[\w.-]+/[\w.-]+(, [\w.-]+/[\w.-]+)*)$"
+    ),
     re.compile(r"^Box alert: (weekly cap reached|agy login expired|box silent|engine update rolled back"
         r"|[\w.-]+/[\w.-]+ not ready|[\w.-]+/[\w.-]+ paused by the circuit breaker)$"),
     re.compile(r"^Close this issue to resume\.$"),
@@ -155,6 +164,8 @@ def test_render_box_status_exact_body():
         "Started (24h): none\n"
         "Paused until: none\n"
         "Not ready: none\n"
+        "Needs you (stale claims): none\n"
+        "Paused by the circuit breaker: none\n"
     )
     assert render_box_status(s) == expected
 
@@ -178,6 +189,8 @@ def test_render_box_status_paused_body():
         "Started (24h): none\n"
         "Paused until: 2026-09-26 3:00 AM CDT\n"
         "Not ready: none\n"
+        "Needs you (stale claims): none\n"
+        "Paused by the circuit breaker: none\n"
     )
     assert render_box_status(s) == expected
 
@@ -464,11 +477,15 @@ def test_every_public_box_line_is_on_the_allowlist():
         all_lines.extend(body.splitlines())
     title, body = render_box_alert(AlertKind.engine_rolled_back, "owner", since, commit="0123abc")
     all_lines.extend(body.splitlines())
+    from ticket_engine.box_status import StaleClaim
+
     s3 = BoxStatus(
         checked_in_at=since,
         state=BoxState.idle,
         engine_commit="0123abc",
         engine_updated_at=since,
+        stale_claims=(StaleClaim(repo="owner/repo", ticket_number=1, since=since),),
+        breaker_paused=("owner/repo",),
     )
     all_lines.extend(render_box_status(s3).splitlines())
 
@@ -550,6 +567,8 @@ def test_render_box_status_lists_not_ready_repos():
         "Started (24h): none\n"
         "Paused until: none\n"
         "Not ready: owner/a (baseline_red), owner/b (env_failed)\n"
+        "Needs you (stale claims): none\n"
+        "Paused by the circuit breaker: none\n"
     )
     assert render_box_status(s) == expected
 
@@ -708,6 +727,8 @@ def test_render_box_status_shows_the_new_layout_in_central_time():
         "Started (24h): ilegault/slackbot 3/10, ilegault/tds-t8 0/10\n"
         "Paused until: none\n"
         "Not ready: none\n"
+        "Needs you (stale claims): none\n"
+        "Paused by the circuit breaker: none\n"
     )
 
 
@@ -810,3 +831,44 @@ def test_repo_paused_alert_names_the_repo_and_nothing_else():
 
     with pytest.raises(ValueError):
         render_box_alert(AlertKind.repo_paused, "owner", since, repo="not-a-repo")
+
+
+def test_status_issue_round_trips_stale_claims_and_paused_repos():
+    from ticket_engine.box_status import StaleClaim
+
+    # One side of the daylight-saving switch (CDT), then the other (CST).
+    for checked_in, since_a, since_b in (
+        (
+            datetime.datetime(2026, 10, 7, 20, 11, tzinfo=datetime.UTC),
+            datetime.datetime(2026, 10, 7, 9, 5, tzinfo=datetime.UTC),
+            datetime.datetime(2026, 10, 7, 11, 30, tzinfo=datetime.UTC),
+        ),
+        (
+            datetime.datetime(2026, 12, 1, 21, 11, tzinfo=datetime.UTC),
+            datetime.datetime(2026, 12, 1, 10, 15, tzinfo=datetime.UTC),
+            datetime.datetime(2026, 12, 1, 12, 45, tzinfo=datetime.UTC),
+        ),
+    ):
+        s = BoxStatus(
+            checked_in_at=checked_in,
+            state=BoxState.idle,
+            stale_claims=(
+                StaleClaim(repo="owner/a", ticket_number=61, since=since_a),
+                StaleClaim(repo="owner/b", ticket_number=5, since=since_b),
+            ),
+            breaker_paused=("owner/a", "owner/b"),
+        )
+        rendered = render_box_status(s)
+        assert "Needs you (stale claims): owner/a #61 since " in rendered
+        assert "Paused by the circuit breaker: owner/a, owner/b\n" in rendered
+        assert parse_box_status(rendered) == s
+
+
+def test_status_issue_says_none_when_nothing_needs_the_developer():
+    checked_in = datetime.datetime(2026, 12, 1, 21, 11, tzinfo=datetime.UTC)
+    s = BoxStatus(checked_in_at=checked_in, state=BoxState.idle)
+    rendered = render_box_status(s)
+    lines = rendered.splitlines()
+    assert "Needs you (stale claims): none" in lines
+    assert "Paused by the circuit breaker: none" in lines
+    assert parse_box_status(rendered) == s

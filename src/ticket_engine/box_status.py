@@ -50,6 +50,11 @@ updated. A body without the line (an older box) still parses.
 Ticket 121 (ADR 0015 rule 3) adds `AlertKind.repo_paused` for the box's
 per-repo circuit breaker, requiring `repo` (`owner/name`) and instructing the
 developer to close the issue to resume.
+
+Ticket 122 (ADR 0016 rule 5, ADR 0007 rule 4) adds `StaleClaim`,
+`BoxStatus.stale_claims`, and `BoxStatus.breaker_paused` so the status issue
+lists stale non-box claims and circuit-breaker-paused repos in fixed-template
+lines.
 """
 from __future__ import annotations
 
@@ -72,6 +77,7 @@ _LAST_PR_RE = re.compile(r"^([\w.-]+/[\w.-]+) #(\d+), PR #(\d+), (.+)$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _ENGINE_RE = re.compile(r"^([0-9a-f]{7,40})(?:, updated (.+))?$")
 _STARTS_ITEM_RE = re.compile(r"^([\w.-]+/[\w.-]+) (\d+)/(\d+)$")
+_STALE_CLAIM_RE = re.compile(r"^([\w.-]+/[\w.-]+)\s+#(\d+)\s+since\s+(.+)$")
 
 __all__ = [
     "AlertKind",
@@ -81,6 +87,7 @@ __all__ = [
     "LastPR",
     "NotReady",
     "NotReadyReason",
+    "StaleClaim",
     "TicketRef",
     "parse_box_status",
     "parse_escalation_issue_title",
@@ -176,6 +183,26 @@ class LastPR:
 
 
 @dataclass(frozen=True)
+class StaleClaim:
+    """A non-box claim on an unresolved ticket with no recent activity."""
+
+    repo: str
+    ticket_number: int
+    since: datetime.datetime
+
+    def __post_init__(self) -> None:
+        if not _REPO_RE.match(self.repo):
+            raise ValueError(f"Invalid repository reference: {self.repo!r}")
+        if self.since.tzinfo is None:
+            raise ValueError("since must be timezone-aware (UTC)")
+        object.__setattr__(
+            self,
+            "since",
+            self.since.astimezone(datetime.UTC).replace(second=0, microsecond=0),
+        )
+
+
+@dataclass(frozen=True)
 class BoxStatus:
     """Snapshot of the box worker's current operational heartbeat.
 
@@ -195,6 +222,8 @@ class BoxStatus:
     starts: tuple[tuple[str, int, int], ...] = ()
     engine_commit: str = ""
     engine_updated_at: datetime.datetime | None = None
+    stale_claims: tuple[StaleClaim, ...] = ()
+    breaker_paused: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.checked_in_at.tzinfo is None:
@@ -241,6 +270,13 @@ class BoxStatus:
                     second=0, microsecond=0
                 ),
             )
+        if not isinstance(self.stale_claims, tuple):
+            object.__setattr__(self, "stale_claims", tuple(self.stale_claims))
+        breaker_paused = tuple(str(r) for r in self.breaker_paused)
+        for repo in breaker_paused:
+            if not _REPO_RE.match(repo):
+                raise ValueError(f"Invalid repository reference: {repo!r}")
+        object.__setattr__(self, "breaker_paused", breaker_paused)
 
 
 def _parse_iso(text: str) -> datetime.datetime | None:
@@ -278,6 +314,15 @@ def render_box_status(s: BoxStatus) -> str:
         if s.not_ready
         else "none"
     )
+    stale_str = (
+        ", ".join(
+            f"{c.repo} #{c.ticket_number:02d} since {format_display(c.since)}"
+            for c in s.stale_claims
+        )
+        if s.stale_claims
+        else "none"
+    )
+    breaker_str = ", ".join(s.breaker_paused) if s.breaker_paused else "none"
     lines = [
         "## Box status",
         f"Checked in: {format_display(s.checked_in_at)}",
@@ -288,6 +333,8 @@ def render_box_status(s: BoxStatus) -> str:
         f"Started (24h): {starts_str}",
         f"Paused until: {paused_str}",
         f"Not ready: {not_ready_str}",
+        f"Needs you (stale claims): {stale_str}",
+        f"Paused by the circuit breaker: {breaker_str}",
     ]
     if s.engine_commit:
         engine_str = s.engine_commit
@@ -418,6 +465,40 @@ def parse_box_status(text: str) -> BoxStatus | None:
                 entries.append(NotReady(repo=repo_part, reason=reason))
             not_ready = tuple(entries)
 
+        stale_claims_list: list[StaleClaim] = []
+        raw_stale = data.get("Needs you (stale claims)", "none")
+        if raw_stale.lower() != "none":
+            if not raw_stale:
+                return None
+            for item in raw_stale.split(","):
+                item = item.strip()
+                if not item:
+                    return None
+                m = _STALE_CLAIM_RE.match(item)
+                if not m:
+                    return None
+                since_dt = _parse_time(m.group(3))
+                if since_dt is None:
+                    return None
+                stale_claims_list.append(
+                    StaleClaim(
+                        repo=m.group(1),
+                        ticket_number=int(m.group(2)),
+                        since=since_dt,
+                    )
+                )
+
+        breaker_paused_list: list[str] = []
+        raw_breaker = data.get("Paused by the circuit breaker", "none")
+        if raw_breaker.lower() != "none":
+            if not raw_breaker:
+                return None
+            for item in raw_breaker.split(","):
+                item = item.strip()
+                if not item or not _REPO_RE.match(item):
+                    return None
+                breaker_paused_list.append(item)
+
         return BoxStatus(
             checked_in_at=checked_in_at,
             state=state,
@@ -429,6 +510,8 @@ def parse_box_status(text: str) -> BoxStatus | None:
             starts=tuple(starts),
             engine_commit=engine_commit,
             engine_updated_at=engine_updated_at,
+            stale_claims=tuple(stale_claims_list),
+            breaker_paused=tuple(breaker_paused_list),
         )
     except (ValueError, TypeError, KeyError, IndexError):
         return None
