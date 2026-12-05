@@ -1397,4 +1397,69 @@ def test_full_run_on_a_fresh_repo_executes_every_step_in_plan_order(
     assert "paste the Jules script" not in captured.out
 
 
+def test_plan_ruleset_requires_gate_and_integrity() -> None:
+    facts = _fully_wired_facts()
+    facts.existing_rulesets = []
+    plan = plan_add_repo(facts, no_jules=False)
+    ruleset_ops = [s for s in plan.steps if isinstance(s, CreateRulesetOp)]
+    assert len(ruleset_ops) == 1
+    assert ruleset_ops[0].required_checks == ("ticket-engine/integrity-gate", "gate / gate")
+
+
+def test_check_warns_about_workflows_outside_the_gate(
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    secrets_file = tmp_path / "secrets.env"
+    secrets_file.write_text("PIPELINE_TOKEN=pt-val\n", encoding="utf-8")
+    repo = "owner/target"
+    engine_repo = "ilegault/ticket-engine"
+    responses = _default_fully_wired_responses(repo, engine_repo)
+    responses[("api", f"repos/{repo}/contents/.github/workflows", "--jq", ".[].name")] = (
+        0,
+        "tests.yml\ngate.yml\nintegrity.yml\n",
+    )
+    gh = FakeGhRecorder(responses)
+    probe = MagicMock(spec=GitHubClient)
+    probe.can_read_variables.return_value = True
+
+    code = main(
+        [repo, "--check", "--secrets-file", str(secrets_file), "--engine-repo", engine_repo],
+        gh=gh,
+        probe=probe,
+    )
+    assert code == 0
+    warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("warning:")]
+    assert len(warnings) == 1
+    assert "tests.yml" in warnings[0]
+
+
+def test_check_with_no_workflow_folder_warns_nothing(
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    secrets_file = tmp_path / "secrets.env"
+    secrets_file.write_text("PIPELINE_TOKEN=pt-val\n", encoding="utf-8")
+    repo = "owner/target"
+    engine_repo = "ilegault/ticket-engine"
+    responses = _default_fully_wired_responses(repo, engine_repo)
+    responses[("api", f"repos/{repo}/contents/.github/workflows", "--jq", ".[].name")] = (
+        1,
+        "gh: Not Found (HTTP 404)",
+    )
+    gh = FakeGhRecorder(responses)
+    probe = MagicMock(spec=GitHubClient)
+    probe.can_read_variables.return_value = True
+
+    code = main(
+        [repo, "--check", "--secrets-file", str(secrets_file), "--engine-repo", engine_repo],
+        gh=gh,
+        probe=probe,
+    )
+    assert code == 0
+    assert ["api", f"repos/{repo}/contents/.github/workflows", "--jq", ".[].name"] in [c[0] for c in gh.calls]
+    warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("warning:")]
+    assert warnings == []
+
+
 

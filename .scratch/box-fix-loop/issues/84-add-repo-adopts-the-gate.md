@@ -1,6 +1,6 @@
 # 84: `add-repo` adopts the gate: caller workflow, two required checks, and a warning for other workflows
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Runner:** any
 
@@ -43,11 +43,11 @@ Write the tests first and watch each fail before changing `src/`. Bootstrap test
 use the fixtures in `tests/test_bootstrap_adopt.py` and `tests/test_bootstrap_new.py`;
 add-repo tests use the recording fake `gh` in `tests/test_add_repo.py`.
 
-- [ ] **Adopt and new both write the gate caller.** Tests `test_adopt_writes_the_gate_caller_workflow` and `test_new_writes_the_gate_caller_workflow`: `.github/workflows/gate.yml` equals `caller_gate_workflow(engine_version)`, which `uses:` `gate.yml@<engine_version>` from a job named `gate`.
-- [ ] **An already-adopted repo gets it too.** Test `test_adopt_adds_the_gate_caller_to_an_already_adopted_repo`: a fixture repo that already has the dispatch and integrity callers but no `gate.yml`; adopt writes only `.github/workflows/gate.yml` (and nothing else changes).
-- [ ] **The ruleset requires both checks.** Test `test_plan_ruleset_requires_gate_and_integrity`: the planned `CreateRulesetOp` has `required_checks == ("ticket-engine/integrity-gate", "gate / gate")`.
-- [ ] **Other workflows are warned about.** Test `test_check_warns_about_workflows_outside_the_gate`: the fake `gh` lists `tests.yml`, `gate.yml`, `integrity.yml`; `--check` output has exactly one warning, naming `tests.yml`.
-- [ ] **No workflow folder is fine.** Test `test_check_with_no_workflow_folder_warns_nothing`: the fake `gh` answers 404; no warning and exit code unchanged.
+- [x] **Adopt and new both write the gate caller.** Tests `test_adopt_writes_the_gate_caller_workflow` and `test_new_writes_the_gate_caller_workflow`: `.github/workflows/gate.yml` equals `caller_gate_workflow(engine_version)`, which `uses:` `gate.yml@<engine_version>` from a job named `gate`.
+- [x] **An already-adopted repo gets it too.** Test `test_adopt_adds_the_gate_caller_to_an_already_adopted_repo`: a fixture repo that already has the dispatch and integrity callers but no `gate.yml`; adopt writes only `.github/workflows/gate.yml` (and nothing else changes).
+- [x] **The ruleset requires both checks.** Test `test_plan_ruleset_requires_gate_and_integrity`: the planned `CreateRulesetOp` has `required_checks == ("ticket-engine/integrity-gate", "gate / gate")`.
+- [x] **Other workflows are warned about.** Test `test_check_warns_about_workflows_outside_the_gate`: the fake `gh` lists `tests.yml`, `gate.yml`, `integrity.yml`; `--check` output has exactly one warning, naming `tests.yml`.
+- [x] **No workflow folder is fine.** Test `test_check_with_no_workflow_folder_warns_nothing`: the fake `gh` answers 404; no warning and exit code unchanged.
 
 ## Gate
 
@@ -58,3 +58,8 @@ In CI order (`.github/workflows/ci.yml`):
     pytest -q
 
 ## Comments
+
+### 2026-12-04
+- Added `caller_gate_workflow`, `_GATE_CHECK_CONTEXT = "gate / gate"`, and `gate_workflow_content` wiring in `src/ticket_engine/bootstrap.py` for both `adopt` (`run_adopt`) and `new` (tested by `test_adopt_writes_the_gate_caller_workflow`, `test_adopt_adds_the_gate_caller_to_an_already_adopted_repo`, and `test_new_writes_the_gate_caller_workflow`).
+- Updated `plan_add_repo` in `src/ticket_engine/add_repo.py` to require both `ticket-engine/integrity-gate` and `gate / gate` in `CreateRulesetOp` (tested by `test_plan_ruleset_requires_gate_and_integrity`).
+- Added `workflow_files` gathering in `gather_facts` and `--check` warnings for non-engine workflows in `src/ticket_engine/add_repo.py` (tested by `test_check_warns_about_workflows_outside_the_gate` and `test_check_with_no_workflow_folder_warns_nothing`).
