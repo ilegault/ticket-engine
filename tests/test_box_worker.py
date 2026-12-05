@@ -2277,3 +2277,23 @@ def test_closing_the_breaker_alert_resumes_the_repo(tmp_path: pathlib.Path) -> N
 
     assert len(worker2.run_one_calls) == 1
     assert worker2.run_one_calls[0][1].number == 1
+
+
+def test_box_never_writes_to_a_stale_claim(tmp_path: pathlib.Path) -> None:
+    gh = make_github()
+    gh.list_claim_branches.return_value = ["claim/effort-a/01"]
+    gh.list_branches.return_value = ["ticket/effort-a-01-t"]
+    gh.get_branch_head_time.return_value = _NOW - datetime.timedelta(hours=10)
+    t1 = make_ticket(1, status="ready-for-agent")
+    worker = FakeWorker()
+    worker.claims = {1: ""}
+    loop = make_loop(tmp_path, worker, gh, tickets=[t1], now=_NOW)
+
+    loop.tick()
+
+    gh.delete_branch.assert_not_called()
+    gh.commit_file_change.assert_not_called()
+    gh.close_issue.assert_not_called()
+    gh.update_issue_body.assert_called_once()
+    body = gh.update_issue_body.call_args.args[2]
+    assert "Needs you (stale claims): owner/repo #01 since " in body

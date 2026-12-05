@@ -1,6 +1,6 @@
 # 122: The box status issue lists stale claims and breaker-paused repos as needing the developer
 
-**Status:** in-progress
+**Status:** done
 
 **Runner:** any
 
@@ -38,11 +38,11 @@ Nothing in this ticket deletes, releases or writes to a claim.
 
 ## Acceptance criteria
 
-- [ ] Test `test_hand_claim_quiet_for_eight_hours_is_stale` in `tests/test_box_core.py`: a claim with no `Claimed-by` and activity 9 hours ago on an unresolved ticket is listed; at 7 hours it is not.
-- [ ] Test `test_box_claims_and_resolved_claims_are_never_stale` in `tests/test_box_core.py`: a `box` claim 20 hours quiet, and a hand claim on a resolved ticket 20 hours quiet, are not listed.
-- [ ] Test `test_status_issue_round_trips_stale_claims_and_paused_repos` in `tests/test_box_status.py`: render then parse returns the same `stale_claims` and `breaker_paused`, in CDT and in CST.
-- [ ] Test `test_status_issue_says_none_when_nothing_needs_the_developer` in `tests/test_box_status.py`: both lines end in `none`.
-- [ ] Test `test_box_never_writes_to_a_stale_claim` in `tests/test_box_worker.py`: a loop tick with one stale hand claim makes no `delete_branch`, `commit_file_change` or `close_issue` call naming it.
+- [x] Test `test_hand_claim_quiet_for_eight_hours_is_stale` in `tests/test_box_core.py`: a claim with no `Claimed-by` and activity 9 hours ago on an unresolved ticket is listed; at 7 hours it is not.
+- [x] Test `test_box_claims_and_resolved_claims_are_never_stale` in `tests/test_box_core.py`: a `box` claim 20 hours quiet, and a hand claim on a resolved ticket 20 hours quiet, are not listed.
+- [x] Test `test_status_issue_round_trips_stale_claims_and_paused_repos` in `tests/test_box_status.py`: render then parse returns the same `stale_claims` and `breaker_paused`, in CDT and in CST.
+- [x] Test `test_status_issue_says_none_when_nothing_needs_the_developer` in `tests/test_box_status.py`: both lines end in `none`.
+- [x] Test `test_box_never_writes_to_a_stale_claim` in `tests/test_box_worker.py`: a loop tick with one stale hand claim makes no `delete_branch`, `commit_file_change` or `close_issue` call naming it.
 
 ## Out of scope
 
@@ -59,3 +59,9 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+2026-12-04: Implemented stale-claim and breaker-paused reporting on the box status issue.
+- `box_status.py`: added `StaleClaim`, `BoxStatus.stale_claims`, `BoxStatus.breaker_paused`, and fixed-template rendering/parsing for `Needs you (stale claims): ...` and `Paused by the circuit breaker: ...`.
+- `box_core.py`: added `claim_activity` and `open_pulls` to `BoxRepo`, and pure `stale_claims(repos, now, hours)` using `prune.is_resolved`.
+- `box_worker.py`: populated `claim_activity` (from `ticket/<effort>-<NN>-...` head time, falling back to `claim/<effort>/<NN>`) and `open_pulls`, and wired `stale_claims` and `breaker_paused` into `_current_box_status`.
+- Tests: `test_hand_claim_quiet_for_eight_hours_is_stale`, `test_box_claims_and_resolved_claims_are_never_stale`, `test_status_issue_round_trips_stale_claims_and_paused_repos`, `test_status_issue_says_none_when_nothing_needs_the_developer`, `test_box_never_writes_to_a_stale_claim`, plus updated `render_box_status` / allowlist tests in `tests/test_box_status.py`.
