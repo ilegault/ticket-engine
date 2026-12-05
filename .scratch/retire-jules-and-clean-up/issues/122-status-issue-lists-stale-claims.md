@@ -1,6 +1,6 @@
 # 122: The box status issue lists stale claims and breaker-paused repos as needing the developer
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
