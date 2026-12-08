@@ -1,6 +1,6 @@
 # 67: Runbooks: adding a repo, and the box without a repo list
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
