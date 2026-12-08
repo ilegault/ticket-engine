@@ -1,6 +1,6 @@
 # 119: Bootstrap writes the cleanup caller, and `add-repo` turns on head-branch deletion
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 **Runner:** any
 
