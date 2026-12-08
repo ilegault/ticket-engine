@@ -36,6 +36,11 @@ Ticket 121 (ADR 0015 rule 3): `breaker_trips`, `PauseRepo`, and `ResumeRepo`
 move the per-repo circuit breaker onto the box. Two escalations within the
 configured window pause new claims for that repo until the developer closes
 the alert.
+
+Ticket 122 (ADR 0016 rule 5): `stale_claims` reports non-box claims on
+unresolved tickets whose last branch activity is at least
+`box_stale_claim_hours` old so the status issue can surface them without
+releasing or writing to any claim.
 """
 from __future__ import annotations
 
@@ -43,10 +48,11 @@ import datetime
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from ticket_engine.box_status import AlertKind, NotReady, NotReadyReason
+from ticket_engine.box_status import AlertKind, NotReady, NotReadyReason, StaleClaim
 from ticket_engine.config import RepoConfig
 from ticket_engine.dispatch import DispatchCore, WorldSnapshot
 from ticket_engine.parser import Ticket
+from ticket_engine.prune import OpenPull, is_resolved
 from ticket_engine.ticket_lint import lint_ticket
 
 __all__ = [
@@ -65,11 +71,13 @@ __all__ = [
     "RepoFacts",
     "ResumeClaim",
     "ResumeRepo",
+    "StaleClaim",
     "UpdateEngine",
     "Wait",
     "WriteStatus",
     "breaker_trips",
     "repo_readiness",
+    "stale_claims",
 ]
 
 
@@ -99,6 +107,38 @@ class BoxRepo:
     breaker_paused: bool = False
     breaker_alert_open: bool = False
     breaker_resumed_at: datetime.datetime | None = None
+    claim_activity: dict[int, datetime.datetime] = field(default_factory=dict)
+    open_pulls: tuple[OpenPull, ...] = ()
+
+
+def stale_claims(
+    repos: Sequence[BoxRepo],
+    now: datetime.datetime,
+    hours: int,
+) -> list[StaleClaim]:
+    """Return non-box claims on unresolved tickets whose last activity is >= `hours` old."""
+    threshold = datetime.timedelta(hours=hours)
+    result: list[StaleClaim] = []
+    for repo in repos:
+        tickets_by_number = {t.number: t for t in repo.tickets}
+        for ticket_number, claimant in sorted(repo.claims.items()):
+            if claimant == "box":
+                continue
+            ticket = tickets_by_number.get(ticket_number)
+            if ticket is not None and is_resolved(ticket, repo.open_pulls):
+                continue
+            activity = repo.claim_activity.get(ticket_number)
+            if activity is None:
+                continue
+            if (now - activity) >= threshold:
+                result.append(
+                    StaleClaim(
+                        repo=repo.repo,
+                        ticket_number=ticket_number,
+                        since=activity,
+                    )
+                )
+    return result
 
 
 def breaker_trips(

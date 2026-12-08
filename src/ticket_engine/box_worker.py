@@ -127,6 +127,7 @@ from ticket_engine.box_core import (
     Wait,
     WriteStatus,
     repo_readiness,
+    stale_claims,
 )
 from ticket_engine.box_status import (
     AlertKind,
@@ -158,7 +159,7 @@ from ticket_engine.local_worker import (
     _load_tickets_from_path,
 )
 from ticket_engine.parser import Ticket
-from ticket_engine.prune import plan_prune, render_prune_plan
+from ticket_engine.prune import OpenPull, plan_prune, render_prune_plan
 from ticket_engine.prune_command import apply_plan, gather_prune_world
 from ticket_engine.repo_env import (
     default_command_runner,
@@ -622,6 +623,8 @@ class BoxLoop:
 
             claims = self.worker.list_box_claims(entry, tickets)
             open_prs = self._collect_open_prs(entry, tickets, claims)
+            repo_open_pulls = self._collect_repo_open_pulls(entry.repo)
+            claim_activity = self._collect_claim_activity(entry.repo, tickets, claims)
 
             repo_cb = cb_state.get(entry.repo, {})
             breaker_paused = _parse_iso(repo_cb.get("paused_at")) is not None
@@ -665,6 +668,8 @@ class BoxLoop:
                     breaker_paused=breaker_paused,
                     breaker_alert_open=breaker_alert_open,
                     breaker_resumed_at=breaker_resumed_at,
+                    claim_activity=claim_activity,
+                    open_pulls=repo_open_pulls,
                 )
             )
 
@@ -736,6 +741,65 @@ class BoxLoop:
                 )
             )
         return prs
+
+    def _collect_repo_open_pulls(self, repo: str) -> tuple[OpenPull, ...]:
+        raw = self.github_client.list_open_pulls(repo)
+        if not isinstance(raw, list):
+            return ()
+        return tuple(OpenPull(number=int(num), head=str(head)) for num, head in raw)
+
+    def _collect_claim_activity(
+        self,
+        repo: str,
+        tickets: list[Ticket],
+        claims: dict[int, str],
+    ) -> dict[int, datetime.datetime]:
+        if not any(claimant != "box" for claimant in claims.values()):
+            return {}
+        tickets_by_number = {t.number: t for t in tickets}
+        raw_ticket_branches = self.github_client.list_branches(repo, "ticket/")
+        ticket_branches = (
+            list(raw_ticket_branches) if isinstance(raw_ticket_branches, list) else []
+        )
+        claim_branches: list[str] | None = None
+        activity: dict[int, datetime.datetime] = {}
+        for number, claimant in claims.items():
+            if claimant == "box":
+                continue
+            ticket = tickets_by_number.get(number)
+            claim_branch: str | None = None
+            prefix: str | None = None
+            if ticket is not None:
+                effort = ticket.effort or "phase-1"
+                prefix = f"ticket/{effort}-{number:02d}-"
+                claim_branch = f"claim/{effort}/{number:02d}"
+            else:
+                if claim_branches is None:
+                    raw_claims = self.github_client.list_claim_branches(repo)
+                    claim_branches = (
+                        list(raw_claims) if isinstance(raw_claims, list) else []
+                    )
+                for branch in claim_branches:
+                    m = re.match(r"^claim/([\w.-]+)/(\d+)$", branch)
+                    if m and int(m.group(2)) == number:
+                        claim_branch = branch
+                        prefix = f"ticket/{m.group(1)}-{number:02d}-"
+                        break
+            ticket_branch = (
+                next((b for b in ticket_branches if b.startswith(prefix)), None)
+                if prefix
+                else None
+            )
+            dt = (
+                self.github_client.get_branch_head_time(repo, ticket_branch)
+                if ticket_branch
+                else None
+            )
+            if not isinstance(dt, datetime.datetime) and claim_branch:
+                dt = self.github_client.get_branch_head_time(repo, claim_branch)
+            if isinstance(dt, datetime.datetime):
+                activity[number] = dt
+        return activity
 
     def _default_ticket_loader(self, entry: LocalRepoEntry) -> list[Ticket]:
         return _load_tickets_from_path(pathlib.Path(entry.path))
@@ -1051,6 +1115,16 @@ class BoxLoop:
             "starts": tuple(
                 (repo.repo, world.starts_24h.get(repo.repo, 0), repo.config.daily_cap)
                 for repo in world.repos
+            ),
+            "stale_claims": tuple(
+                c
+                for repo in world.repos
+                for c in stale_claims(
+                    [repo], world.now, repo.config.box_stale_claim_hours
+                )
+            ),
+            "breaker_paused": tuple(
+                repo.repo for repo in world.repos if repo.breaker_paused
             ),
         }
         current: TicketRef | None = None

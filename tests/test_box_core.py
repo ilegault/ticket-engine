@@ -1146,3 +1146,57 @@ def test_breaker_paused_repo_claims_nothing_but_finishes_in_flight_work() -> Non
     step = BoxCore.next_step(world_no_claim)
     assert not isinstance(step, ClaimTicket)
     assert isinstance(step, Wait)
+
+
+def test_hand_claim_quiet_for_eight_hours_is_stale() -> None:
+    from ticket_engine.box_core import StaleClaim, stale_claims
+
+    now = datetime.datetime(2026, 12, 4, 18, 0, tzinfo=datetime.UTC)
+    nine_hours_ago = now - datetime.timedelta(hours=9)
+    seven_hours_ago = now - datetime.timedelta(hours=7)
+    t1 = ticket(1, "ready-for-agent")
+    t2 = ticket(2, "ready-for-agent")
+
+    repo_stale = BoxRepo(
+        repo="org/repo-a",
+        tickets=[t1],
+        config=RepoConfig(),
+        paused=False,
+        claims={1: ""},
+        open_prs=[],
+        claim_activity={1: nine_hours_ago},
+    )
+    assert stale_claims([repo_stale], now, 8) == [
+        StaleClaim(repo="org/repo-a", ticket_number=1, since=nine_hours_ago)
+    ]
+
+    repo_fresh = BoxRepo(
+        repo="org/repo-a",
+        tickets=[t2],
+        config=RepoConfig(),
+        paused=False,
+        claims={2: ""},
+        open_prs=[],
+        claim_activity={2: seven_hours_ago},
+    )
+    assert stale_claims([repo_fresh], now, 8) == []
+
+
+def test_box_claims_and_resolved_claims_are_never_stale() -> None:
+    from ticket_engine.box_core import stale_claims
+
+    now = datetime.datetime(2026, 12, 4, 18, 0, tzinfo=datetime.UTC)
+    twenty_hours_ago = now - datetime.timedelta(hours=20)
+    t_unresolved = ticket(1, "ready-for-agent")
+    t_done = ticket(2, "done")
+
+    repo = BoxRepo(
+        repo="org/repo-a",
+        tickets=[t_unresolved, t_done],
+        config=RepoConfig(),
+        paused=False,
+        claims={1: "box", 2: ""},
+        open_prs=[],
+        claim_activity={1: twenty_hours_ago, 2: twenty_hours_ago},
+    )
+    assert stale_claims([repo], now, 8) == []
