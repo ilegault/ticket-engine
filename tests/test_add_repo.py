@@ -25,8 +25,8 @@ from ticket_engine.add_repo import (
     ActionsPermissionsOp,
     RepoFacts,
     StepKind,
+    _print_still_for_you,
     apply_dry_run,
-    apply_jules_script,
     apply_step,
     config_upgrade,
     gather_facts,
@@ -283,7 +283,7 @@ def test_gather_facts_detects_open_prs() -> None:
 def test_plan_blocked_when_pipeline_token_cannot_reach_repo() -> None:
     facts = _fully_wired_facts("owner/unreachable")
     facts = RepoFacts(**{**facts.__dict__, "pipeline_token_ok": False})
-    plan = plan_add_repo(facts, no_jules=False)
+    plan = plan_add_repo(facts)
     assert plan.blocked == (
         "PIPELINE_TOKEN cannot reach owner/unreachable: "
         "add the repo to that token at https://github.com/settings/personal-access-tokens"
@@ -293,9 +293,9 @@ def test_plan_blocked_when_pipeline_token_cannot_reach_repo() -> None:
 
 def test_fully_wired_repo_plans_only_dry_run_and_jules_script() -> None:
     facts = _fully_wired_facts()
-    plan = plan_add_repo(facts, no_jules=False)
+    plan = plan_add_repo(facts)
     assert plan.blocked is None
-    assert plan.steps == [StepKind.dry_run, StepKind.jules_script]
+    assert plan.steps == [StepKind.dry_run]
 
 
 def test_plan_includes_missing_secrets_and_labels() -> None:
@@ -303,12 +303,12 @@ def test_plan_includes_missing_secrets_and_labels() -> None:
     facts = RepoFacts(
         **{
             **facts.__dict__,
-            "existing_secrets": ["PIPELINE_TOKEN"],  # missing JULES_API_KEY
+            "existing_secrets": [],                  # missing PIPELINE_TOKEN
             "existing_labels": ["engine:hold"],      # missing other required labels
         }
     )
-    plan = plan_add_repo(facts, no_jules=False)
-    assert SetSecretOp(name="JULES_API_KEY") in plan.steps
+    plan = plan_add_repo(facts)
+    assert SetSecretOp(name="PIPELINE_TOKEN") in plan.steps
     assert any(isinstance(s, CreateLabelOp) for s in plan.steps)
 
 
@@ -322,7 +322,7 @@ def test_plan_includes_auto_merge_secret_scanning_push_protection() -> None:
             "push_protection_enabled": False,
         }
     )
-    plan = plan_add_repo(facts, no_jules=False)
+    plan = plan_add_repo(facts)
     assert EnableAutoMergeOp() in plan.steps
     assert EnableSecretScanningOp() in plan.steps
     assert EnablePushProtectionOp() in plan.steps
@@ -331,18 +331,18 @@ def test_plan_includes_auto_merge_secret_scanning_push_protection() -> None:
 def test_plan_includes_actions_permissions_when_disabled_or_not_all() -> None:
     facts = _fully_wired_facts()
     facts_disabled = RepoFacts(**{**facts.__dict__, "actions_enabled": False})
-    plan1 = plan_add_repo(facts_disabled, no_jules=False)
+    plan1 = plan_add_repo(facts_disabled)
     assert ActionsPermissionsOp() in plan1.steps
 
     facts_restricted = RepoFacts(**{**facts.__dict__, "allowed_actions": "local_only"})
-    plan2 = plan_add_repo(facts_restricted, no_jules=False)
+    plan2 = plan_add_repo(facts_restricted)
     assert ActionsPermissionsOp() in plan2.steps
 
 
 def test_plan_includes_adopt_pr_and_wait_adopt_when_no_config() -> None:
     facts = _fully_wired_facts()
     facts = RepoFacts(**{**facts.__dict__, "config_content": None, "adopt_pr_open": False})
-    plan = plan_add_repo(facts, no_jules=False)
+    plan = plan_add_repo(facts)
     assert StepKind.adopt_pr in plan.steps
     assert StepKind.wait_adopt in plan.steps
     assert StepKind.upgrade_pr not in plan.steps
@@ -351,7 +351,7 @@ def test_plan_includes_adopt_pr_and_wait_adopt_when_no_config() -> None:
 def test_plan_omits_adopt_pr_when_adopt_pr_already_open() -> None:
     facts = _fully_wired_facts()
     facts = RepoFacts(**{**facts.__dict__, "config_content": None, "adopt_pr_open": True})
-    plan = plan_add_repo(facts, no_jules=False)
+    plan = plan_add_repo(facts)
     assert StepKind.adopt_pr not in plan.steps
     assert StepKind.wait_adopt in plan.steps
 
@@ -361,7 +361,7 @@ def test_plan_includes_upgrade_pr_when_config_needs_upgrade() -> None:
     # Has box_enabled = true, needs upgrade
     old_config = 'default_branch = "master"\nbox_enabled = true\n'
     facts = RepoFacts(**{**facts.__dict__, "config_content": old_config, "adopt_pr_open": False})
-    plan = plan_add_repo(facts, no_jules=False)
+    plan = plan_add_repo(facts)
     assert StepKind.upgrade_pr in plan.steps
     assert StepKind.adopt_pr not in plan.steps
     assert StepKind.wait_adopt not in plan.steps
@@ -371,42 +371,29 @@ def test_plan_omits_upgrade_pr_when_adopt_pr_already_open() -> None:
     facts = _fully_wired_facts()
     old_config = 'default_branch = "master"\nbox_enabled = true\n'
     facts = RepoFacts(**{**facts.__dict__, "config_content": old_config, "adopt_pr_open": True})
-    plan = plan_add_repo(facts, no_jules=False)
+    plan = plan_add_repo(facts)
     assert StepKind.upgrade_pr not in plan.steps
 
 
 def test_plan_includes_list_pr_when_not_in_engine_repos() -> None:
     facts = _fully_wired_facts()
     facts = RepoFacts(**{**facts.__dict__, "in_engine_repos": False, "list_pr_open": False})
-    plan = plan_add_repo(facts, no_jules=False)
+    plan = plan_add_repo(facts)
     assert StepKind.list_pr in plan.steps
 
 
 def test_plan_omits_list_pr_when_list_pr_already_open() -> None:
     facts = _fully_wired_facts()
     facts = RepoFacts(**{**facts.__dict__, "in_engine_repos": False, "list_pr_open": True})
-    plan = plan_add_repo(facts, no_jules=False)
+    plan = plan_add_repo(facts)
     assert StepKind.list_pr not in plan.steps
 
 
 def test_plan_includes_ruleset_when_missing() -> None:
     facts = _fully_wired_facts()
     facts = RepoFacts(**{**facts.__dict__, "existing_rulesets": []})
-    plan = plan_add_repo(facts, no_jules=False)
+    plan = plan_add_repo(facts)
     assert any(isinstance(s, CreateRulesetOp) for s in plan.steps)
-
-
-def test_plan_jules_script_conditions() -> None:
-    facts = _fully_wired_facts()
-    # no_jules = True -> no jules_script
-    plan_no_jules = plan_add_repo(facts, no_jules=True)
-    assert StepKind.jules_script not in plan_no_jules.steps
-
-    # config says jules_enabled = false -> no jules_script
-    config_disabled = 'default_branch = "master"\njules_enabled = false\n'
-    facts_disabled = RepoFacts(**{**facts.__dict__, "config_content": config_disabled})
-    plan_disabled = plan_add_repo(facts_disabled, no_jules=False)
-    assert StepKind.jules_script not in plan_disabled.steps
 
 
 # ===========================================================================
@@ -416,7 +403,7 @@ def test_plan_jules_script_conditions() -> None:
 
 def test_config_upgrade_removes_box_enabled() -> None:
     old = 'default_branch = "master"\nbox_enabled = true\npython_version = "3.12"\ninstall = "pip install -e .[dev]"\njules_enabled = true\n'
-    upgraded = config_upgrade(old, no_jules=False)
+    upgraded = config_upgrade(old)
     assert upgraded is not None
     assert "box_enabled" not in upgraded
     data = tomllib.loads(upgraded)
@@ -427,26 +414,17 @@ def test_config_upgrade_removes_box_enabled() -> None:
 
 def test_config_upgrade_appends_missing_keys() -> None:
     old = '# existing comment\ndefault_branch = "master"\n'
-    upgraded = config_upgrade(old, no_jules=False)
+    upgraded = config_upgrade(old)
     assert upgraded is not None
     assert "# existing comment" in upgraded
     data = tomllib.loads(upgraded)
     assert data["python_version"] == "3.12"
     assert data["install"] == "pip install -e .[dev]"
-    assert data["jules_enabled"] is True
-
-
-def test_config_upgrade_no_jules() -> None:
-    old = 'default_branch = "master"\npython_version = "3.12"\ninstall = "pip install -e .[dev]"\njules_enabled = true\n'
-    upgraded = config_upgrade(old, no_jules=True)
-    assert upgraded is not None
-    data = tomllib.loads(upgraded)
-    assert data["jules_enabled"] is False
 
 
 def test_config_upgrade_returns_none_when_no_change() -> None:
     current = 'default_branch = "master"\npython_version = "3.12"\ninstall = "pip install -e .[dev]"\njules_enabled = true\n'
-    assert config_upgrade(current, no_jules=False) is None
+    assert config_upgrade(current) is None
 
 
 # ===========================================================================
@@ -637,9 +615,9 @@ def test_secret_value_only_on_stdin(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     secrets_file = tmp_path / "secrets.env"
-    secret_val = "jk-value"
+    secret_val = "pt-secret-value"
     secrets_file.write_text(
-        f"PIPELINE_TOKEN=pt-val\nJULES_API_KEY={secret_val}\n",
+        f"PIPELINE_TOKEN={secret_val}\n",
         encoding="utf-8",
     )
     repo = "owner/unwired"
@@ -647,7 +625,7 @@ def test_secret_value_only_on_stdin(
     responses = _default_fully_wired_responses(repo, engine_repo)
     responses[("api", f"repos/{repo}/actions/secrets", "--paginate", "--jq", ".secrets[].name")] = (
         0,
-        "PIPELINE_TOKEN\n",
+        "",
     )
     gh = FakeGhRecorder(responses)
     probe = MagicMock(spec=GitHubClient)
@@ -671,7 +649,7 @@ def test_secret_value_only_on_stdin(
     matching_calls = [
         (args, stdin)
         for args, stdin in gh.calls
-        if args == ["secret", "set", "JULES_API_KEY", "--repo", repo]
+        if args == ["secret", "set", "PIPELINE_TOKEN", "--repo", repo]
     ]
     assert len(matching_calls) == 1
     assert matching_calls[0][1] == secret_val
@@ -682,13 +660,13 @@ def test_missing_secret_value_stops_before_any_write(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     secrets_file = tmp_path / "secrets.env"
-    secrets_file.write_text("PIPELINE_TOKEN=pt-val\n", encoding="utf-8")
+    secrets_file.write_text("OTHER_KEY=other\n", encoding="utf-8")
     repo = "owner/unwired"
     engine_repo = "ilegault/ticket-engine"
     responses = _default_fully_wired_responses(repo, engine_repo)
     responses[("api", f"repos/{repo}/actions/secrets", "--paginate", "--jq", ".secrets[].name")] = (
         0,
-        "PIPELINE_TOKEN\n",
+        "",
     )
     gh = FakeGhRecorder(responses)
     probe = MagicMock(spec=GitHubClient)
@@ -697,7 +675,7 @@ def test_missing_secret_value_stops_before_any_write(
     code = main([repo, "--secrets-file", str(secrets_file)], gh=gh, probe=probe)
     assert code == 2
     captured = capsys.readouterr()
-    assert "secrets file has no JULES_API_KEY" in captured.out
+    assert "PIPELINE_TOKEN missing from secrets file" in captured.out
 
     for args, _stdin in gh.calls:
         if args[0] == "api":
@@ -1290,16 +1268,11 @@ def test_dry_run_step_fails_when_the_dry_run_reports_problems(
 
 
 def test_jules_script_output(capsys: pytest.CaptureFixture[str]) -> None:
-    config = 'python_version = "3.12"\ninstall = "pip install -e .[dev]"\n'
-    code = apply_jules_script(
-        repo="owner/target",
-        config_content=config,
-        no_jules=False,
-        no_box=False,
+    _print_still_for_you(
         list_pr_number=5,
         engine_repo="ilegault/ticket-engine",
+        no_box=False,
     )
-    assert code == 0
     captured = capsys.readouterr()
     assert "Paste into Jules" not in captured.out
     assert "Still for you:" in captured.out
@@ -1400,7 +1373,7 @@ def test_full_run_on_a_fresh_repo_executes_every_step_in_plan_order(
 def test_plan_ruleset_requires_gate_and_integrity() -> None:
     facts = _fully_wired_facts()
     facts.existing_rulesets = []
-    plan = plan_add_repo(facts, no_jules=False)
+    plan = plan_add_repo(facts)
     ruleset_ops = [s for s in plan.steps if isinstance(s, CreateRulesetOp)]
     assert len(ruleset_ops) == 1
     assert ruleset_ops[0].required_checks == ("ticket-engine/integrity-gate", "gate / gate")
@@ -1460,6 +1433,21 @@ def test_check_with_no_workflow_folder_warns_nothing(
     assert ["api", f"repos/{repo}/contents/.github/workflows", "--jq", ".[].name"] in [c[0] for c in gh.calls]
     warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("warning:")]
     assert warnings == []
+
+
+def test_add_repo_has_no_jules_flag_or_step() -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        main(["owner/repo", "--no-jules", "--check"])
+    assert exc_info.value.code == 2
+    assert not hasattr(StepKind, "jules_script")
+
+
+def test_config_upgrade_leaves_jules_enabled_alone() -> None:
+    old = 'jules_enabled = true\ninstall = "pip install -e .[dev]"\n'
+    upgraded = config_upgrade(old)
+    assert upgraded is not None
+    assert "jules_enabled = true" in upgraded.splitlines()
+    assert 'python_version = "3.12"' in upgraded.splitlines()
 
 
 

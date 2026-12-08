@@ -113,7 +113,6 @@ def _base_input(**overrides) -> AdoptInput:
         "canonical_tests_first_content": _ENGINE_TESTS_FIRST_CONTENT,
         "agents_md_content": None,
         "engine_config_content": None,
-        "dispatch_workflow_content": None,
         "integrity_workflow_content": None,
         "ticket_template_content": None,
         "public_files": {},
@@ -276,16 +275,6 @@ def test_engine_config_developer_edited_is_diffed_not_overwritten():
     assert ".ticket-engine.toml" not in written_paths
 
 
-def test_caller_dispatch_workflow_written_when_absent():
-    inp = _base_input(dispatch_workflow_content=None)
-    result = adopt(inp)
-    paths = [w.path for w in result.writes]
-    assert ".github/workflows/dispatch.yml" in paths
-    content = next(w.content for w in result.writes if w.path == ".github/workflows/dispatch.yml")
-    assert "v0.1.0" in content
-    assert "ticket-engine" in content
-
-
 def test_caller_integrity_workflow_written_when_absent():
     inp = _base_input(integrity_workflow_content=None)
     result = adopt(inp)
@@ -297,13 +286,13 @@ def test_caller_integrity_workflow_written_when_absent():
 
 
 def test_caller_workflow_developer_edited_is_diffed_not_overwritten():
-    customized = "name: Custom Dispatch\non:\n  push:\n    branches: [main]\n"
-    inp = _base_input(dispatch_workflow_content=customized)
+    customized = "name: Custom Integrity\non:\n  pull_request:\n    branches: [main]\n"
+    inp = _base_input(integrity_workflow_content=customized)
     result = adopt(inp)
     diff_paths = [d.path for d in result.diffs]
     written_paths = [w.path for w in result.writes]
-    assert ".github/workflows/dispatch.yml" in diff_paths
-    assert ".github/workflows/dispatch.yml" not in written_paths
+    assert ".github/workflows/integrity.yml" in diff_paths
+    assert ".github/workflows/integrity.yml" not in written_paths
 
 
 def test_ticket_template_written_with_runner_and_automerge():
@@ -429,7 +418,6 @@ def test_second_run_changes_nothing():
     inp2 = _base_input(
         engine_version=engine_version,
         engine_config_content=written1.get(".ticket-engine.toml", ENGINE_CONFIG_TEMPLATE),
-        dispatch_workflow_content=written1.get(".github/workflows/dispatch.yml"),
         integrity_workflow_content=written1.get(".github/workflows/integrity.yml"),
         gate_workflow_content=written1.get(".github/workflows/gate.yml"),
         ticket_template_content=written1.get(".github/ISSUE_TEMPLATE/ticket.md"),
@@ -564,12 +552,12 @@ def test_slackbot_fixture_caller_workflows_added_with_version(tmp_path):
     repo = _slackbot_fixture(tmp_path)
     run_adopt(repo, engine_version="v0.1.0",
               canonical_tests_first_content=_ENGINE_TESTS_FIRST_CONTENT)
-    dispatch = (repo / ".github" / "workflows" / "dispatch.yml").read_text(encoding="utf-8")
     integrity = (repo / ".github" / "workflows" / "integrity.yml").read_text(encoding="utf-8")
-    assert "v0.1.0" in dispatch
-    assert "ticket-engine" in dispatch
+    gate = (repo / ".github" / "workflows" / "gate.yml").read_text(encoding="utf-8")
     assert "v0.1.0" in integrity
     assert "ticket-engine" in integrity
+    assert "v0.1.0" in gate
+    assert "ticket-engine" in gate
 
 
 def test_slackbot_fixture_ticket_template_added(tmp_path):
@@ -643,7 +631,6 @@ def test_adopt_adds_the_gate_caller_to_an_already_adopted_repo():
         AGENTS_MD_ROLES_SECTION,
         ENGINE_CONFIG_TEMPLATE,
         TICKET_TEMPLATE,
-        caller_dispatch_workflow,
         caller_gate_workflow,
         caller_integrity_workflow,
     )
@@ -653,7 +640,6 @@ def test_adopt_adds_the_gate_caller_to_an_already_adopted_repo():
         tests_first_content=_ENGINE_TESTS_FIRST_CONTENT,
         agents_md_content=AGENTS_MD_IMPLEMENTATION_SECTION + "\n" + AGENTS_MD_ROLES_SECTION,
         engine_config_content=ENGINE_CONFIG_TEMPLATE,
-        dispatch_workflow_content=caller_dispatch_workflow("v1"),
         integrity_workflow_content=caller_integrity_workflow("v1"),
         ticket_template_content=TICKET_TEMPLATE,
     )
@@ -661,3 +647,18 @@ def test_adopt_adds_the_gate_caller_to_an_already_adopted_repo():
     assert [w.path for w in result.writes] == [".github/workflows/gate.yml"]
     assert result.writes[0].content == caller_gate_workflow("v1")
     assert result.diffs == []
+
+
+def test_adopt_never_writes_a_dispatch_caller(tmp_path):
+    repo = _slackbot_fixture(tmp_path)
+    kwargs: dict = {
+        "engine_version": "v1",
+        "canonical_tests_first_content": _ENGINE_TESTS_FIRST_CONTENT,
+    }
+    result1 = run_adopt(repo, **kwargs)
+    assert ".github/workflows/dispatch.yml" not in {w.path for w in result1.writes}
+    assert not (repo / ".github" / "workflows" / "dispatch.yml").exists()
+
+    result2 = run_adopt(repo, **kwargs)
+    assert result2.writes == []
+    assert result2.diffs == []

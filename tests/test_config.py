@@ -40,7 +40,7 @@ def test_engine_config_template_declares_install_keys():
     data = tomllib.loads(ENGINE_CONFIG_TEMPLATE)
     assert data["python_version"] == "3.12"
     assert data["install"] == "pip install -e .[dev]"
-    assert data["jules_enabled"] is True
+    assert "jules_enabled" not in data
 
 
 def test_repo_config_ignores_retired_box_enabled(tmp_path: pathlib.Path):
