@@ -814,15 +814,8 @@ def _lookup_pr_number(gh: GhRunner, repo: str, head: str) -> int | None:
     return int(text) if text and text.isdigit() else None
 
 
-def main(
-    argv: list[str] | None = None,
-    *,
-    gh: GhRunner | None = None,
-    probe: GitHubClient | None = None,
-    git: GitRunner | None = None,
-    sleep_fn: Callable[[float], None] = time.sleep,
-) -> int:
-    """CLI entry point for add-repo."""
+def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI argument parser for add-repo."""
     parser = argparse.ArgumentParser(
         prog="add-repo",
         description="Add a repository to ticket-engine or check its wiring state.",
@@ -840,6 +833,19 @@ def main(
         default="ilegault/ticket-engine",
         help="Engine repo identifier (default: ilegault/ticket-engine)",
     )
+    return parser
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    gh: GhRunner | None = None,
+    probe: GitHubClient | None = None,
+    git: GitRunner | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> int:
+    """CLI entry point for add-repo."""
+    parser = build_parser()
 
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
 
