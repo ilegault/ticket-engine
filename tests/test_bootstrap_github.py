@@ -247,8 +247,10 @@ def test_partial_first_run_only_missing_ops_scheduled():
 
 
 def test_operations_list_contains_only_known_op_types():
-    result = github_setup(_base_input())
-    known = (SetSecretOp, CreateLabelOp, EnableAutoMergeOp,
+    from ticket_engine.bootstrap import EnableDeleteBranchOnMergeOp
+
+    result = github_setup(_base_input(delete_branch_on_merge=False))
+    known = (SetSecretOp, CreateLabelOp, EnableAutoMergeOp, EnableDeleteBranchOnMergeOp,
              EnableSecretScanningOp, EnablePushProtectionOp, CreateRulesetOp)
     for op in result.operations:
         assert isinstance(op, known), f"Unknown op type: {type(op)!r}"
@@ -259,3 +261,13 @@ def test_required_secrets_are_only_the_pipeline_token():
     result = github_setup(_base_input(existing_secret_names=[]))
     secret_ops = [op for op in result.operations if isinstance(op, SetSecretOp)]
     assert [op.name for op in secret_ops] == ["PIPELINE_TOKEN"]
+
+
+def test_github_setup_turns_on_delete_branch_on_merge_only_when_off():
+    from ticket_engine.bootstrap import EnableDeleteBranchOnMergeOp
+
+    res_off = github_setup(_base_input(delete_branch_on_merge=False))
+    assert _ops_of(res_off, EnableDeleteBranchOnMergeOp) == [EnableDeleteBranchOnMergeOp()]
+
+    res_on = github_setup(_base_input(delete_branch_on_merge=True))
+    assert _ops_of(res_on, EnableDeleteBranchOnMergeOp) == []

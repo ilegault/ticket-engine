@@ -96,6 +96,7 @@ def _default_fully_wired_responses(repo: str, engine_repo: str) -> dict[tuple[st
             0,
             (
                 '{"default_branch": "master", "allow_auto_merge": true, '
+                '"delete_branch_on_merge": true, '
                 '"security_and_analysis": {"secret_scanning": {"status": "enabled"}, '
                 '"secret_scanning_push_protection": {"status": "enabled"}}}'
             ),
@@ -1448,6 +1449,81 @@ def test_config_upgrade_leaves_jules_enabled_alone() -> None:
     assert upgraded is not None
     assert "jules_enabled = true" in upgraded.splitlines()
     assert 'python_version = "3.12"' in upgraded.splitlines()
+
+
+def test_add_repo_applies_delete_branch_on_merge() -> None:
+    from ticket_engine.bootstrap import EnableDeleteBranchOnMergeOp
+
+    recorder = FakeGhRecorder()
+    apply_step(EnableDeleteBranchOnMergeOp(), "owner/repo", recorder, {})
+    assert len(recorder.calls) == 1
+    args, stdin = recorder.calls[0]
+    assert args == ["api", "-X", "PATCH", "repos/owner/repo", "-F", "delete_branch_on_merge=true"]
+    assert stdin is None
+
+
+def test_add_repo_check_warns_about_cleanup_and_head_branch_deletion(
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    secrets_file = tmp_path / "secrets.env"
+    secrets_file.write_text("PIPELINE_TOKEN=pt-val\n", encoding="utf-8")
+    repo = "owner/target"
+    engine_repo = "ilegault/ticket-engine"
+
+    # Both missing
+    responses_missing = _default_fully_wired_responses(repo, engine_repo)
+    responses_missing[("api", f"repos/{repo}")] = (
+        0,
+        (
+            '{"default_branch": "master", "allow_auto_merge": true, '
+            '"delete_branch_on_merge": false, '
+            '"security_and_analysis": {"secret_scanning": {"status": "enabled"}, '
+            '"secret_scanning_push_protection": {"status": "enabled"}}}'
+        ),
+    )
+    responses_missing[("api", f"repos/{repo}/contents/.github/workflows", "--jq", ".[].name")] = (
+        0,
+        "gate.yml\nintegrity.yml\n",
+    )
+    probe = MagicMock(spec=GitHubClient)
+    probe.can_read_variables.return_value = True
+
+    code = main(
+        [repo, "--check", "--secrets-file", str(secrets_file), "--engine-repo", engine_repo],
+        gh=FakeGhRecorder(responses_missing),
+        probe=probe,
+    )
+    assert code == 0
+    out_missing = capsys.readouterr().out.splitlines()
+    assert "automatically delete head branches is off: add-repo will turn it on" in out_missing
+    assert "cleanup workflow missing: the adopt PR adds .github/workflows/cleanup.yml" in out_missing
+
+    # Both present
+    responses_present = _default_fully_wired_responses(repo, engine_repo)
+    responses_present[("api", f"repos/{repo}")] = (
+        0,
+        (
+            '{"default_branch": "master", "allow_auto_merge": true, '
+            '"delete_branch_on_merge": true, '
+            '"security_and_analysis": {"secret_scanning": {"status": "enabled"}, '
+            '"secret_scanning_push_protection": {"status": "enabled"}}}'
+        ),
+    )
+    responses_present[("api", f"repos/{repo}/contents/.github/workflows", "--jq", ".[].name")] = (
+        0,
+        "gate.yml\nintegrity.yml\ncleanup.yml\n",
+    )
+    code = main(
+        [repo, "--check", "--secrets-file", str(secrets_file), "--engine-repo", engine_repo],
+        gh=FakeGhRecorder(responses_present),
+        probe=probe,
+    )
+    assert code == 0
+    out_present = capsys.readouterr().out.splitlines()
+    assert "automatically delete head branches is off: add-repo will turn it on" not in out_present
+    assert "cleanup workflow missing: the adopt PR adds .github/workflows/cleanup.yml" not in out_present
+    assert f"Nothing to do: {repo} is fully wired." in out_present
 
 
 

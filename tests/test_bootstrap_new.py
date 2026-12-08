@@ -336,6 +336,7 @@ def test_adopt_second_run_preserves_planner_instructions_idempotency():
         engine_config_content=written1.get(".ticket-engine.toml"),
         integrity_workflow_content=written1.get(".github/workflows/integrity.yml"),
         gate_workflow_content=written1.get(".github/workflows/gate.yml"),
+        cleanup_workflow_content=written1.get(".github/workflows/cleanup.yml"),
         ticket_template_content=written1.get(".github/ISSUE_TEMPLATE/ticket.md"),
         agents_md_content=written1.get("AGENTS.md"),
         tests_first_content=written1.get("scripts/check_tests_first.py", _ENGINE_TESTS_FIRST),
@@ -396,3 +397,10 @@ def test_new_repo_has_no_dispatch_caller_and_no_jules_keys():
     assert ".github/workflows/dispatch.yml" not in written_paths
     toml_content = _written(result, ".ticket-engine.toml")
     assert "jules" not in toml_content.lower()
+
+
+def test_new_repo_gets_the_cleanup_caller():
+    result = new(_new_input(engine_version="v2.0.0"))
+    content = _written(result, ".github/workflows/cleanup.yml")
+    assert "uses: ilegault/ticket-engine/.github/workflows/cleanup.yml@v2.0.0" in content
+    assert "github.event.pull_request.merged == true" in content

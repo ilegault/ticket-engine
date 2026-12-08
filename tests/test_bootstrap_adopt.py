@@ -420,6 +420,7 @@ def test_second_run_changes_nothing():
         engine_config_content=written1.get(".ticket-engine.toml", ENGINE_CONFIG_TEMPLATE),
         integrity_workflow_content=written1.get(".github/workflows/integrity.yml"),
         gate_workflow_content=written1.get(".github/workflows/gate.yml"),
+        cleanup_workflow_content=written1.get(".github/workflows/cleanup.yml"),
         ticket_template_content=written1.get(".github/ISSUE_TEMPLATE/ticket.md"),
         agents_md_content=agents_md_after,
         tests_first_content=written1.get("scripts/check_tests_first.py", _ENGINE_TESTS_FIRST_CONTENT),
@@ -631,6 +632,7 @@ def test_adopt_adds_the_gate_caller_to_an_already_adopted_repo():
         AGENTS_MD_ROLES_SECTION,
         ENGINE_CONFIG_TEMPLATE,
         TICKET_TEMPLATE,
+        caller_cleanup_workflow,
         caller_gate_workflow,
         caller_integrity_workflow,
     )
@@ -641,6 +643,7 @@ def test_adopt_adds_the_gate_caller_to_an_already_adopted_repo():
         agents_md_content=AGENTS_MD_IMPLEMENTATION_SECTION + "\n" + AGENTS_MD_ROLES_SECTION,
         engine_config_content=ENGINE_CONFIG_TEMPLATE,
         integrity_workflow_content=caller_integrity_workflow("v1"),
+        cleanup_workflow_content=caller_cleanup_workflow("v1"),
         ticket_template_content=TICKET_TEMPLATE,
     )
     result = adopt(inp)
@@ -658,6 +661,25 @@ def test_adopt_never_writes_a_dispatch_caller(tmp_path):
     result1 = run_adopt(repo, **kwargs)
     assert ".github/workflows/dispatch.yml" not in {w.path for w in result1.writes}
     assert not (repo / ".github" / "workflows" / "dispatch.yml").exists()
+
+    result2 = run_adopt(repo, **kwargs)
+    assert result2.writes == []
+    assert result2.diffs == []
+
+
+def test_adopt_writes_the_cleanup_caller_once(tmp_path):
+    repo = _slackbot_fixture(tmp_path)
+    kwargs: dict = {
+        "engine_version": "v1.2.3",
+        "canonical_tests_first_content": _ENGINE_TESTS_FIRST_CONTENT,
+    }
+    result1 = run_adopt(repo, **kwargs)
+    written1 = {w.path: w.content for w in result1.writes}
+    assert ".github/workflows/cleanup.yml" in written1
+    content = written1[".github/workflows/cleanup.yml"]
+    assert "uses: ilegault/ticket-engine/.github/workflows/cleanup.yml@v1.2.3" in content
+    assert "github.event.pull_request.merged == true" in content
+    assert (repo / ".github" / "workflows" / "cleanup.yml").read_text(encoding="utf-8") == content
 
     result2 = run_adopt(repo, **kwargs)
     assert result2.writes == []
