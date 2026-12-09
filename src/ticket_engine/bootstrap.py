@@ -313,6 +313,24 @@ def caller_gate_workflow(engine_version: str) -> str:
     )
 
 
+def caller_cleanup_workflow(engine_version: str) -> str:
+    """Caller workflow that a target repo adds to invoke the engine's reusable cleanup workflow."""
+    return (
+        "name: Cleanup\n"
+        "on:\n"
+        "  pull_request:\n"
+        "    types: [closed]\n"
+        "permissions:\n"
+        "  contents: write\n"
+        "  issues: write\n"
+        "  pull-requests: read\n"
+        "jobs:\n"
+        "  cleanup:\n"
+        "    if: github.event.pull_request.merged == true\n"
+        f"    uses: ilegault/ticket-engine/.github/workflows/cleanup.yml@{engine_version}\n"
+    )
+
+
 # ---------------------------------------------------------------------------
 # New-mode skeleton templates
 # ---------------------------------------------------------------------------
@@ -476,6 +494,7 @@ class AdoptInput:
     repo_name: str = ""                    # used to render planner instructions
     planner_instructions_content: str | None = None  # existing .agents/planner/INSTRUCTIONS.md
     gate_workflow_content: str | None = None  # existing .github/workflows/gate.yml or None
+    cleanup_workflow_content: str | None = None  # existing .github/workflows/cleanup.yml or None
 
 
 @dataclass
@@ -639,6 +658,12 @@ def adopt(inp: AdoptInput) -> AdoptResult:
         inp.gate_workflow_content,
         result,
     )
+    _handle_template_file(
+        ".github/workflows/cleanup.yml",
+        caller_cleanup_workflow(inp.engine_version),
+        inp.cleanup_workflow_content,
+        result,
+    )
 
     # --- Criterion 3c: ticket template ---
     _handle_template_file(
@@ -760,6 +785,9 @@ def run_adopt(
         gate_workflow_content=_read_optional(
             repo / ".github" / "workflows" / "gate.yml"
         ),
+        cleanup_workflow_content=_read_optional(
+            repo / ".github" / "workflows" / "cleanup.yml"
+        ),
         ticket_template_content=_read_optional(
             repo / ".github" / "ISSUE_TEMPLATE" / "ticket.md"
         ),
@@ -841,6 +869,10 @@ def new(inp: NewInput) -> NewResult:
     result.writes.append(FileWrite(
         path=".github/workflows/gate.yml",
         content=caller_gate_workflow(inp.engine_version),
+    ))
+    result.writes.append(FileWrite(
+        path=".github/workflows/cleanup.yml",
+        content=caller_cleanup_workflow(inp.engine_version),
     ))
 
     # Ticket template
@@ -955,6 +987,11 @@ class EnableAutoMergeOp:
 
 
 @dataclass(frozen=True)
+class EnableDeleteBranchOnMergeOp:
+    pass
+
+
+@dataclass(frozen=True)
 class EnableSecretScanningOp:
     pass
 
@@ -984,6 +1021,7 @@ class GitHubSetupInput:
     python_version: str
     system_libraries: list[str]
     install: str = "pip install -e .[dev]"
+    delete_branch_on_merge: bool = True
 
 
 @dataclass
@@ -1025,6 +1063,8 @@ def github_setup(inp: GitHubSetupInput) -> GitHubSetupResult:
 
     if not inp.auto_merge_enabled:
         ops.append(EnableAutoMergeOp())
+    if not inp.delete_branch_on_merge:
+        ops.append(EnableDeleteBranchOnMergeOp())
     if not inp.secret_scanning_enabled:
         ops.append(EnableSecretScanningOp())
     if not inp.push_protection_enabled:

@@ -44,6 +44,7 @@ from ticket_engine.bootstrap import (
     CreateLabelOp,
     CreateRulesetOp,
     EnableAutoMergeOp,
+    EnableDeleteBranchOnMergeOp,
     EnablePushProtectionOp,
     EnableSecretScanningOp,
     GitHubSetupInput,
@@ -132,6 +133,7 @@ class RepoFacts:
     adopt_pr_number: int | None = None
     list_pr_number: int | None = None
     workflow_files: list[str] = field(default_factory=list)
+    delete_branch_on_merge: bool = True
 
 
 def gather_facts(
@@ -150,6 +152,7 @@ def gather_facts(
     repo_data = json.loads(out)
     default_branch = repo_data.get("default_branch", "master")
     allow_auto_merge = bool(repo_data.get("allow_auto_merge", False))
+    delete_branch_on_merge = bool(repo_data.get("delete_branch_on_merge", False))
     sec_analysis = repo_data.get("security_and_analysis") or {}
     secret_scanning_status = (sec_analysis.get("secret_scanning") or {}).get("status", "")
     push_protection_status = (sec_analysis.get("secret_scanning_push_protection") or {}).get("status", "")
@@ -244,6 +247,7 @@ def gather_facts(
         adopt_pr_number=adopt_pr_number,
         list_pr_number=list_pr_number,
         workflow_files=workflow_files,
+        delete_branch_on_merge=delete_branch_on_merge,
     )
 
 
@@ -264,6 +268,7 @@ Step = (
     SetSecretOp
     | CreateLabelOp
     | EnableAutoMergeOp
+    | EnableDeleteBranchOnMergeOp
     | EnableSecretScanningOp
     | EnablePushProtectionOp
     | ActionsPermissionsOp
@@ -344,6 +349,7 @@ def plan_add_repo(facts: RepoFacts) -> AddRepoPlan:
         existing_secret_names=facts.existing_secrets,
         existing_label_names=facts.existing_labels,
         auto_merge_enabled=facts.allow_auto_merge,
+        delete_branch_on_merge=facts.delete_branch_on_merge,
         secret_scanning_enabled=facts.secret_scanning_enabled,
         push_protection_enabled=facts.push_protection_enabled,
         existing_ruleset_names=facts.existing_rulesets,
@@ -402,6 +408,8 @@ def step_kind(step: Step) -> str:
         return "create_label"
     if isinstance(step, EnableAutoMergeOp):
         return "enable_auto_merge"
+    if isinstance(step, EnableDeleteBranchOnMergeOp):
+        return "enable_delete_branch_on_merge"
     if isinstance(step, EnableSecretScanningOp):
         return "enable_secret_scanning"
     if isinstance(step, EnablePushProtectionOp):
@@ -425,6 +433,7 @@ SETTINGS_OPS = (
     SetSecretOp,
     CreateLabelOp,
     EnableAutoMergeOp,
+    EnableDeleteBranchOnMergeOp,
     EnableSecretScanningOp,
     EnablePushProtectionOp,
     ActionsPermissionsOp,
@@ -474,6 +483,8 @@ def apply_step(
         ]
     elif isinstance(step, EnableAutoMergeOp):
         args = ["api", "-X", "PATCH", f"repos/{repo}", "-F", "allow_auto_merge=true"]
+    elif isinstance(step, EnableDeleteBranchOnMergeOp):
+        args = ["api", "-X", "PATCH", f"repos/{repo}", "-F", "delete_branch_on_merge=true"]
     elif isinstance(step, EnableSecretScanningOp):
         args = ["api", "-X", "PATCH", f"repos/{repo}", "--input", "-"]
         stdin = '{"security_and_analysis": {"secret_scanning": {"status": "enabled"}}}'
@@ -867,8 +878,13 @@ def main(
             return 1
 
         for wf in facts.workflow_files:
-            if wf not in ("gate.yml", "integrity.yml", "dispatch.yml"):
+            if wf not in ("gate.yml", "integrity.yml", "dispatch.yml", "cleanup.yml"):
                 print(f"warning: workflow {wf} is not part of the gate; it can never be a required check")
+
+        if not facts.delete_branch_on_merge:
+            print("automatically delete head branches is off: add-repo will turn it on")
+        if "cleanup.yml" not in facts.workflow_files:
+            print("cleanup workflow missing: the adopt PR adds .github/workflows/cleanup.yml")
 
         if plan.steps == [StepKind.dry_run]:
             print(f"Nothing to do: {args.repo} is fully wired.")

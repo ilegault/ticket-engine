@@ -1,6 +1,6 @@
 # 119: Bootstrap writes the cleanup caller, and `add-repo` turns on head-branch deletion
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Runner:** any
 
@@ -41,11 +41,11 @@ second run changes nothing.
 
 ## Acceptance criteria
 
-- [ ] Test `test_adopt_writes_the_cleanup_caller_once` in `tests/test_bootstrap_adopt.py`: adopt writes `.github/workflows/cleanup.yml` containing `uses: ilegault/ticket-engine/.github/workflows/cleanup.yml@<version>` and `github.event.pull_request.merged == true`; a second run writes nothing.
-- [ ] Test `test_new_repo_gets_the_cleanup_caller` in `tests/test_bootstrap_new.py`: `new` writes `.github/workflows/cleanup.yml` with the same `uses:` line and merged-PR condition.
-- [ ] Test `test_github_setup_turns_on_delete_branch_on_merge_only_when_off` in `tests/test_bootstrap_github.py`: false plans one `EnableDeleteBranchOnMergeOp`; true plans none.
-- [ ] Test `test_add_repo_applies_delete_branch_on_merge` in `tests/test_add_repo.py`: the recording fake `gh` sees `api -X PATCH repos/owner/repo -F delete_branch_on_merge=true`.
-- [ ] Test `test_add_repo_check_warns_about_cleanup_and_head_branch_deletion` in `tests/test_add_repo.py`: both warning lines, verbatim, when both are missing; neither when both are present.
+- [x] Test `test_adopt_writes_the_cleanup_caller_once` in `tests/test_bootstrap_adopt.py`: adopt writes `.github/workflows/cleanup.yml` containing `uses: ilegault/ticket-engine/.github/workflows/cleanup.yml@<version>` and `github.event.pull_request.merged == true`; a second run writes nothing.
+- [x] Test `test_new_repo_gets_the_cleanup_caller` in `tests/test_bootstrap_new.py`: `new` writes `.github/workflows/cleanup.yml` with the same `uses:` line and merged-PR condition.
+- [x] Test `test_github_setup_turns_on_delete_branch_on_merge_only_when_off` in `tests/test_bootstrap_github.py`: false plans one `EnableDeleteBranchOnMergeOp`; true plans none.
+- [x] Test `test_add_repo_applies_delete_branch_on_merge` in `tests/test_add_repo.py`: the recording fake `gh` sees `api -X PATCH repos/owner/repo -F delete_branch_on_merge=true`.
+- [x] Test `test_add_repo_check_warns_about_cleanup_and_head_branch_deletion` in `tests/test_add_repo.py`: both warning lines, verbatim, when both are missing; neither when both are present.
 
 ## Out of scope
 
@@ -62,3 +62,5 @@ In CI order:
 Run pytest on the touched test files only (implement-ticket-parallel, section 4). CI runs the full suite on the PR.
 
 ## Comments
+
+2026-12-08: Added `caller_cleanup_workflow` to `src/ticket_engine/bootstrap.py` and wired it into `adopt`, `run_adopt`, and `new` so `.github/workflows/cleanup.yml` is written when absent. Added `EnableDeleteBranchOnMergeOp` and `GitHubSetupInput.delete_branch_on_merge` in `bootstrap.py`, and wired `RepoFacts.delete_branch_on_merge`, `gather_facts`, `plan_add_repo`, `apply_step`, and `--check` warnings in `src/ticket_engine/add_repo.py`. Covered by `test_adopt_writes_the_cleanup_caller_once`, `test_new_repo_gets_the_cleanup_caller`, `test_github_setup_turns_on_delete_branch_on_merge_only_when_off`, `test_add_repo_applies_delete_branch_on_merge`, and `test_add_repo_check_warns_about_cleanup_and_head_branch_deletion` (`ruff check .`, `check_tests_first.py`, and 169 tests across the 5 touched test files green).
