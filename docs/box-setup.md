@@ -28,12 +28,15 @@ pip install -e . ruff pytest
 A fresh account blocks PowerShell scripts, so `activate` fails until you run
 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once as `agent`.
 
-Clone every target repo the box should work, also as `agent` (for example
-under `C:\Users\agent\projects\`). These are the paths the `[[repos]]`
-blocks below point at. Run one `git pull` in each by hand: if git asks for a
-login, complete it now, because the scheduled task has no window to show it
-in. Never edit or commit inside these clones by hand; the box pulls them with
-`--ff-only` on every tick, and a local commit makes that pull fail.
+The box clones listed repos from `engine-repos.toml` into `projects_dir` itself.
+The one manual step is running a single `git pull` in any clone if git ever
+asks for a login, because the scheduled task has no window to show it in. Never
+edit or commit inside these clones by hand; the box pulls them with `--ff-only`
+on every tick, and a local commit makes that pull fail.
+
+Each repo's declared Python (`python_version` in `.ticket-engine.toml`) must be
+installed on the box and discoverable by the `py` launcher, so the box can
+create each repo's environment in `envs_dir`.
 
 ## agy and Claude logins
 
@@ -156,3 +159,10 @@ The box's log, `box-worker.log` under `logs_dir`, gets one `tick: …` line per
 tick. A recent `tick:` line means the loop is alive; `tick failed` lines carry
 the traceback of whatever stopped it, and `git pull failed` warnings name a
 target clone the box could not update.
+
+If a repo fails readiness checks, the box status issue shows it on the
+`Not ready:` line with one of the five reason codes: `clone_failed`,
+`no_token_access`, `no_engine_config`, `env_failed`, or `baseline_red`. The box
+caches environment readiness state in `box_readiness.json` under `logs_dir`. To
+pause the whole box remotely without logging in, set the `BOX_PAUSED`
+repository variable on the engine repo.

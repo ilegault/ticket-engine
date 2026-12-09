@@ -14,6 +14,7 @@ import pathlib
 import re
 import tomllib
 
+from ticket_engine.box_status import NotReadyReason
 from ticket_engine.local_config import (
     LocalWorkerConfig,
     load_box_config,
@@ -89,4 +90,33 @@ def test_box_setup_doc_starts_the_launcher():
     assert "box-launcher.exe" in text
     assert "--engine-dir" in text
     assert "--state-dir" in text
+
+
+def _section(text: str, heading: str) -> str:
+    pattern = rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)"
+    match = re.search(pattern, text, flags=re.MULTILINE | re.DOTALL)
+    assert match is not None, f"missing section: {heading}"
+    return match.group(1)
+
+
+def test_box_setup_doc_describes_box_cloning_and_readiness():
+    text = _doc_text()
+    python_section = _section(text, "Python and the engine checkout")
+    assert "Clone every target repo" not in python_section
+    assert "projects_dir" in python_section
+    assert "git pull" in python_section
+    assert "python_version" in python_section
+    assert "`py`" in python_section or "py launcher" in python_section
+
+    checking_section = _section(text, "Checking it works")
+    assert "Not ready:" in checking_section
+    assert "box_readiness.json" in checking_section
+    assert "logs_dir" in checking_section
+    assert "BOX_PAUSED" in checking_section
+
+
+def test_box_setup_doc_names_every_not_ready_reason():
+    text = _doc_text()
+    for reason in NotReadyReason:
+        assert reason.value in text, f"missing NotReadyReason in docs/box-setup.md: {reason.value}"
 
